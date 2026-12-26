@@ -2,7 +2,7 @@
 # GTA VI trainer'ı PS5'e kurar. Yalnız curl ister.   sh kur.sh 192.168.1.50   (192.168.1.50 yerine PS5'in adresi)
 # İndirmeden: curl -fsSL https://raw.githubusercontent.com/dikeckaan/gta6-trainer/main/kur.sh | sh -s -- 192.168.1.50
 U=https://github.com/dikeckaan/gta6-trainer/releases/latest/download/gta6-trainer.elf
-S="god health ammo car flip focus stamina wanted profile freeze money season vig dof flare mandy naked nitro2 nitro5 nitro10"
+S="god health ammo car flip focus stamina wanted profile freeze money season vig dof flare mandy naked nitro2 nitro5 nitro10 relfix fuel"
 dur() { echo "HATA: $*" >&2; exit 1; }
 D=; [ -f "$0" ] && D=$(cd "$(dirname "$0")" && pwd)
 IP=${1:-$PS5}; [ -z "$IP" ] && [ -n "$D" ] && [ -f "$D/.ps5" ] && IP=$(cat "$D/.ps5")

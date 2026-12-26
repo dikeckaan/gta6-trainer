@@ -168,6 +168,13 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - `/api/prof/kim/hangisi`: kim 1 Jason, 2 Lucia; 1 Professional (10), 2 Hardened (-25), 3 Violent (-55), 4 Psycho (-85), 5 Irredeemable (durum 3). "Criminal Profile sabit kalsın" seçilenleri korur, hiç seçilmediyse Professional'dır.
   Seçimler ayar dosyasında (`prof`), çökmede sıfırlanır. Oyunda Jason Hardened yapılıp geri alındı; Irredeemable bizde denenmedi (PC'de iki yönde de çalışmış).
 
+## İlişki sabit kalsın, benzin bitmesin (2026-12-27)
+
+- `/api/relfix/1|0`: açıldığı andaki ya da listeden seçilen seviyeyi korur (`relw`, ayar dosyasındaki `prof`un üçüncü dört biti). Saniyede bir bakar, seviye değişmişse `rel_set` ile geri yazar. Hikâye kilitlemişse ya da o seviyeye izin
+  vermiyorsa yazmaz, bekler. Geri getirmesi Mac'te sınandı, oyunda seviye kendiliğinden değişirken görülmedi.
+- `/api/fuel/1|0`: arabanın 0x12 parçası (vt 0xA1DED60) +0xC4 depo sayısı, +0xC8 deponun adresi (parçanın içinde, +0xD0), depo başına 0x14 bayt: kapasite, seviye, en az seviye. Düzen letilav0/VISE `docs/re-deep`
+  belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
+
 ## Son açılanları hatırla (2026-12-26)
 
 - `/api/keep/1` ve `/0`. Ayar: konsolda `/data/gta6-trainer-ayar.bin` (açık anahtarlar bit bit, sıra `SW[]`; yenisi yalnız sona eklenir). Noclip ve Kıyafetsiz hatırlanmaz.
@@ -204,7 +211,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - `nitro_step()` yanarken her düşüşün yalnız 1/2, 1/5 ya da 1/10'unu bırakır, dolarken her artışın üstüne 3 katını ekler (en çok 1,0).
 - Oyunda ölçüldü: 2 katta boşalma saniyede 0,165, 10 katta 0,033 (11,2 saniye aralıksız basışta depo %81'den %45'e indi), dolma 0,131 (boş depo 7,6 saniye). 5 kat yalnız açılıp kapatıldı, süresi ölçülmedi.
 - API: `nitro2`, `nitro5`, `nitro10` /1 ve /0, aynı anda biri açık olur. `nitro/1` son seçilen boyla açar.
-- Karıştırma: 0x18 parçasındaki +0x14 nitro değil, araba dururken de artıyor. 0x12 +0xD4 yavaşça azalan ayrı bir değer, benzin olabilir (denenmedi).
+- Karıştırma: 0x18 parçasındaki +0x14 nitro değil, araba dururken de artıyor. 0x12 +0xD4 benzin (aşağıda).
 
 ## Araba tamiri: tamirhaneye ışınlanma (2026-12-26)
 
