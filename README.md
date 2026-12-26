@@ -158,6 +158,15 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   Karışık liste yedeğin üstüne yazılmaz. Yedek: konsolda `/data/gta6-trainer-lucia-base.bin`, burada `lucia-base.json`, ayrıca trainer'ın içinde (`LUCIA`).
 - Eski yol (model numarasını değiştirmek) kaldırıldı: model değişiyordu, görünüş Lucia kalıyordu.
 
+## Son açılanları hatırla (2026-12-26)
+
+- `/api/keep/1` ve `/0`. Ayar: konsolda `/data/gta6-trainer-ayar.bin` (açık anahtarlar bit bit, sıra `SW[]`; yenisi yalnız sona eklenir). Noclip ve Kıyafetsiz hatırlanmaz.
+- Oyun hazır olduktan 10 sn sonra saniyede bir anahtar açılır; açılamayan (ör. Mandy için Lucia yok) 5 dakika denenir, sonra dosyada bekler.
+- Oyun çökmesi: konsol her hatayı `/system_data/priv/error/history/XXXXXXXX.json` olarak yazar (numara artar). Çökme `CE-108255-1` + `PPSA01547`; oyuncu kapatınca kayıt düşmüyor (26 Aralık 13:50). Son görülen numaradan yenisi varsa
+  hepsi kapanır, liste silinir, son açılan anahtar sayfada yazar. Seçenek kapalıyken de geçerli. Yeni oyuna bir şey yazılmadan önce bakılır.
+- Konsol çökmesi: kayıt olmaz. Bir anahtar açıldıktan sonraki 3 dakika içinde konsol yeniden açılmışsa (açılış saati değişmişse) çökme sayılır; o arada konsolu kendin kapatırsan da sıfırlanır.
+- Sınandı: Mac'te 17 senaryo parçası; konsolda hatırlama (24 sn) ve bugünkü gerçek üç çökme kaydıyla sıfırlama. Trainer açıkken canlı bir çökme henüz görülmedi.
+
 ## Noclip (2026-12-26)
 
 - Yalnız arabada: `clip_step()` arabayı her birkaç ms'de düz ve hızsız olarak kendi tuttuğu yere yazar (örnek +0x50 sağ, +0x60 ileri, +0x70 yukarı, +0x80 yer), yer yalnız trainer'la değişir, duvarlar etkisiz.
