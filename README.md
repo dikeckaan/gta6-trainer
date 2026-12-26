@@ -149,8 +149,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Bozuk yüzün nedeni: kafanın iki parçası (0xDA41B1AE yer 0x378AD10C, 0x9342C964 yer 0xEA24B45E, grup 0x918BB8A2) parça kataloğunda (0x102F3.....-0x102F9..... arası, {parça, tür, ...}) yüklü değildi;
   oyun katalogda olmayan parçayı listeden atıyor. Yakında Mandy görünümlü bir yaya olunca (`/api/key`) oyun kafayı kataloğa yüklüyor, anahtarlar geri alındıktan 18 sn sonra hâlâ duruyordu.
   Bu sırada kıyafet değişince kafa da geldi: 38 parçanın 35'i Mandy, iki kafa parçası üstünde; yaya türleri (109) geri alındı. Oyuncu: "yüz geldi".
-- Trainer'da (`mandy_step`): Mandy açık, Lucia oynanıyor ve kafa üstünde değilse 2600-2899 arasındaki yüklü olmayan kadın yaya türlerine (120 kadar) Mandy'nin anahtarı verilir. Yakında **bir** kadın kafayı giyince
-  sayfada "Hazır" yazar ve bütün türler hemen geri alınır, yoksa sokak Mandy dolar. Kafa 2 dakikada Lucia'ya geçmezse bırakılır (`tired`), anahtar kapatılıp açılınca yeniden denenir. Yeni akış Mac'te sınandı, oyunda yüz bu yolla henüz yüklenmedi.
+- Trainer'da (`mandy_step`): Mandy açık, Lucia oynanıyor ve kafa üstünde değilse 2600-2899 arasındaki yüklü olmayan kadın yaya türlerine (120 kadar) Mandy'nin anahtarı verilir. Yakında bir kadın kafayı giyince
+  sayfada "Hazır" yazar; türler Lucia kafayı 5 saniye taşıyana kadar Mandy kalır (süre sınırı yok), sonra hepsi geri alınır. Yüz yüklenirken sokakta Mandy'ler görünür, bu bilerek böyle:
+  26 Aralık gecesi türler ilk Mandy görünür görünmez geri alınıyordu (0c5f7a4), oyuncu "kafası gelmiyor" dedi ve eski hali istendi. O sürümde de "Hazır" yazdıktan sonra kıyafet değişince kafa bir kez geldi (23:4x),
+  hemen değiştirince gelmiyordu.
 - Türlerin kendi anahtarı oyunda başka yerde yok (394 anahtara bakıldı, kural bulunamadı), yalnız oyun yeniden açılınca gelir. Bu yüzden değiştirmeden önce `/data/gta6-trainer-walk.bin` dosyasına yazılır; aniden kapanan
   trainer'ın bıraktığını sonraki geri alır. 26 Aralık 22:50'de trainer sınama için öldürüldü, 82 tür Mandy kaldı ("her yerde mandy oluyor"); onlara diğer 52 türün anahtarları bu dosyayla dağıtıldı, 0 kaldı.
   Kayıt yüklenip liste Lucia'ya dönerse açık anahtar listeyi yeniden yazar. Kafanın trainer'la kendiliğinden gelmesi oyunda henüz görülmedi. `/api/key` ve `/api/kit` kaldırıldı.
