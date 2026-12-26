@@ -5,7 +5,8 @@ Başka bir oyun sürümünde kendini durdurur: adresler sürüme özeldir.
 
 - Sayfa: `http://<PS5>:6171` (yalnız 192.168.2.0/24 ağından açılır, `LAN` tanımı `trainer.c` içinde).
 - PS5'te: Payload Manager listesinden `gta6-trainer.elf`. Oyun yeniden açılınca kendisi bağlanacak şekilde yazıldı, denenmedi.
-- Derleme: `build.sh`, `../sdk/ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
+- Kurma: `sh kur.sh` (yükler, eskisinden devralır, başlatır, açık hileleri geri açar).
+- Derleme: `build.sh`, `../ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
   (denenen commit: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
 - `probe.c`, `cl.py`, `comps.py`: adres bulmak için yalnız okuyan araç.
 
