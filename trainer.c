@@ -938,12 +938,12 @@ static void nitro_step(void) {
 /* Fuel, in the same component: +0xC4 how many tanks, +0xC8 where they are (inside, at +0xD0), 0x14 bytes each: what it holds, what is
  * in it, a least level. Read from letilav0/VISE docs/re-deep (MIT); 198 of 199 cars around had one tank, of 10 to 450. */
 static int on_fuel; static float g_tank = -1.f; static unsigned g_fills;
-static void fuel(int fill) { /* the car the player is in: 0 look, 1 fill, 2 leave a twentieth, to see the gauge move */
+static void fuel(int fill) { /* the car the player is in: 0 look, 1 fill, 2 empty it, to see the gauge move */
     uint64_t car, c, at; uint32_t n; float v[2], all = 0, in = 0; g_tank = -1.f;
     if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0xD0 + 0x14)) || rd(c + 0xC4, &n, 4) || rd(c + 0xC8, &at, 8) || !n || n > 4 || !heap(at, 0x14 * n)) return;
     for (uint32_t i = 0; i < n; i++) {
         if (rd(at + 0x14 * i, v, 8) || !(v[0] > 0.f && v[0] <= 5000.f) || !(v[1] >= 0.f && v[1] <= v[0] * 1.01f)) return;
-        if (fill == 2 && v[1] > v[0] * 0.05f) { float low = v[0] * 0.05f; if (wr(at + 0x14 * i + 4, &low, 4) >= 0) v[1] = low; }
+        if (fill == 2 && v[1] > 0.f) { float low = 0.f; if (wr(at + 0x14 * i + 4, &low, 4) >= 0) v[1] = low; }
         if (fill == 1 && v[1] < v[0] * 0.995f && wr(at + 0x14 * i + 4, &v[0], 4) >= 0) { v[1] = v[0]; g_fills++; }
         all += v[0]; in += v[1];
     }
@@ -1785,7 +1785,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "relfix/0 ", 9)) on_relfix = 0;
     else if (!strncmp(c, "fuel/1 ", 7)) { on_fuel = 1; fuel(1); }
     else if (!strncmp(c, "fuel/0 ", 7)) on_fuel = 0;
-    else if (!strncmp(c, "drain ", 6)) { on_fuel = 0; fuel(2); res = g_tank >= 0.f && g_tank < 0.06f ? 0 : -1; }
+    else if (!strncmp(c, "drain ", 6)) { on_fuel = 0; fuel(2); res = g_tank >= 0.f && g_tank < 0.01f ? 0 : -1; }
     else if (!strncmp(c, "track/1 ", 8)) { on_track = 1; track(1); }
     else if (!strncmp(c, "track/0 ", 8)) on_track = 0;
     else if (!strncmp(c, "money/1 ", 8)) { on_money = 1; g_keep = -1; }

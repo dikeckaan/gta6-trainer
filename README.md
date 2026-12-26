@@ -174,7 +174,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   vermiyorsa yazmaz, bekler. Geri getirmesi Mac'te sınandı, oyunda seviye kendiliğinden değişirken görülmedi.
 - `/api/fuel/1|0`: arabanın 0x12 parçası (vt 0xA1DED60) +0xC4 depo sayısı, +0xC8 deponun adresi (parçanın içinde, +0xD0), depo başına 0x14 bayt: kapasite, seviye, en az seviye. Düzen letilav0/VISE `docs/re-deep`
   belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
-- `/api/drain`: depoyu %5'e indirir ve `fuel`i kapatır, göstergeyi denemek için. Oyunda görüldü: %100 -> %99,6 olunca yeniden %100; boşaltınca %5'te kaldı ve sürerken 9 saniyede %4,6'ya indi.
+- `/api/drain`: depoyu sıfıra indirir ve `fuel`i kapatır, göstergeyi denemek için (ilk hâli %5 bırakıyordu; %4'te oyun "benzin az" dedi). Oyunda görüldü: %100 -> %99,6 olunca yeniden %100; boşaltınca %5'te kaldı ve sürerken 9 saniyede %4,6'ya indi.
 
 ## Takip cihazını sök (2026-12-27)
 
