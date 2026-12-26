@@ -178,7 +178,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 
 ## Nitro takma (2026-12-27)
 
-- `/api/nitfit`: oyuncunun arabasında 0x12 parçasının +0xA8'i (kapasite) 0 ise +0xA4 ve +0xA8'e birlikte 1,0 yazar. Oyunun kendi "override nitrous capacity" ve "set nitrous level" işlevleri de yalnız bu iki değeri yazıyor (letilav0/VISE, MIT). Takılıysa dokunmaz. JSON `nitfit`: 1 takılı, 0 yok, -1 arabada değil.
+- `/api/nitfit`: oyuncunun arabasında 0x12 parçasının +0xA8'i (kapasite) 0 ise +0xA4 ve +0xA8'e birlikte 1,0 yazar (oyunun kendi işlevleri de bunları yazıyor: letilav0/VISE, MIT). Yalnız bununla depo %100 göründü ama oyunda tuşa basınca ateşlenmedi.
+  Bu yüzden arabanın parça listesine (0x1E) dükkânın taktığı parça da konur: NITROUS_BOOST_BASIC 587B20F4 (Kerosene, MIT). Yeri, tanımı boş olan bir parçanınki: Security 7 (232BE68A), yoksa Security 5 (B2BFA7A8), yoksa Factory Wheel Layout 15 (785D7AF9). Sona eklenmez, +0x280 dizisinde yer yok. **Bu hâliyle ateşlendiği henüz oyunda görülmedi.**
+  JSON `nitfit`: 1 değerler ve parça tamam, 0 eksik, -1 arabada değil ya da takılamaz.
+- Parça tanımları adından bulunur: 0xCB80940'taki katalog (vt 0xA078970), +0x14 sayı (52.783), +0x18 tanımların 32 bitlik adresleri, ada göre sıralı.
 - Sayfa: isteklerin süre sınırı var (bakış 5 s, düğme 15 s) ve "Trainer yanıt vermiyor" ancak art arda dört bakış boşa çıkınca yazılır. Yeni sürüm kurulurken geçen birkaç saniyede çıkıyordu.
 
 ## Takip cihazını sök (2026-12-27)

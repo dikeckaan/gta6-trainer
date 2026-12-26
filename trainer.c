@@ -928,13 +928,6 @@ static uint64_t nitro_at(uint64_t *car, float *v, int *burns) {
     float f = fl(q[1]); if (!(f >= 0.f && f <= 1.f)) return 0;
     *v = f; *burns = (q[3] & 0xFF) == 1; return c + 0xA4;
 }
-/* Fitting it is what the game's own "override capacity" and "set level" do: both to 1.0 (letilav0/VISE docs/re-deep, MIT). */
-static int nitro_fit(int put) { /* the car the player is in: 1 has nitro, 0 has not, -1 no car or not one that can */
-    uint64_t car = 0, c; float v[2], one[2] = {1.f, 1.f};
-    if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0xB0)) || rd(c + 0xA4, v, 8) || !(v[0] >= 0.f && v[0] <= 100.f && v[1] >= 0.f && v[1] <= 100.f)) return -1;
-    if (put && !(v[1] > 0.f) && (wr(c + 0xA4, one, 8) < 0 || rd(c + 0xA4, v, 8))) return -1;
-    return v[1] > 0.f;
-}
 static void nitro_step(void) {
     uint64_t car, a; float v; int burns;
     if (!(a = nitro_at(&car, &v, &burns))) { g_nit = -1.f; return; }
@@ -990,6 +983,48 @@ static void track(int take) { /* the car the player is in: g_trk its tracker (0 
         if (!in || rd(at + 8 * i, &now, 8) || now != l[i] || wr(at + 8 * i, &in, 8) < 0 || rd(at + 8 * i, &now, 8) || now != in) continue;
         l[i] = in; g_trkoff = kind; g_trk = 0;
     }
+}
+/* Fitting nitro. The game's own "override capacity" and "set level" write 1.0 to +0xA8 and +0xA4 of the engine (letilav0/VISE
+ * docs/re-deep, MIT); with only those the bar was full but the button did nothing. The shop fits an item, NITROUS_BOOST_BASIC (Kerosene,
+ * MIT), so the car's list gets that one too, in the place of an item whose definition is empty: Security 7, Security 5 or Factory
+ * Wheel Layout 15 (names from Kerosene's data). The list is not made longer, as the bytes that go with it have no room.
+ * Definitions are found by name through the game's catalogue: +0x14 how many, +0x18 their low addresses, in the order of the names. */
+#define VA_PARTS 0xCB80940ull
+#define VT_PARTS 0xA078970ull
+#define NITRO_ITEM 0x587B20F4u
+static uint64_t part_def(uint32_t name) {
+    uint64_t c, v, at, d; uint32_t n, lo = 0, hi, p, h;
+    if (rd(g_base + VA_PARTS, &c, 8) || !heap(c, 0x20) || rd(c, &v, 8) || v != g_base + VT_PARTS || rd(c + 0x14, &n, 4) || rd(c + 0x18, &at, 8) || !n || n > 200000 || !heap(at, 4ull * n)) return 0;
+    for (hi = n; lo < hi;) {
+        uint32_t m = (lo + hi) / 2;
+        if (rd(at + 4ull * m, &p, 4) || rd((at & ~0xFFFFFFFFull) + p + 0x1C, &h, 4)) return 0;
+        if (h < name) lo = m + 1; else hi = m;
+    }
+    if (lo >= n || rd(at + 4ull * lo, &p, 4)) return 0;
+    d = (at & ~0xFFFFFFFFull) + p;
+    return !heap(d, 0x20) || rd(d, &v, 8) || v != g_base + VT_MODITEM || rd(d + 0x1C, &h, 4) || h != name ? 0 : d;
+}
+static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list, 0 it is not, -1 no list to read */
+    static const uint32_t SPARE[3] = {0x232BE68Au, 0xB2BFA7A8u, 0x785D7AF9u};
+    static uint64_t l[MODS_MAX], def; static uint8_t b[MODS_MAX]; static int pid; uint64_t c, at, draw, now; uint32_t k[2], m;
+    if (pid != g_pid || !def) { def = part_def(NITRO_ITEM); pid = g_pid; }
+    if (!def || !(c = vcomp(car, 0x1E, VT_MODS, 0x310)) || rd(c + 0x300, k, 8) || rd(c + 0x308, &at, 8) || !k[1] || k[1] > k[0] || k[1] > MODS_MAX || !heap(at, 8 * k[1]) || rd(at, l, 8 * k[1])) return -1;
+    for (uint32_t i = 0; i < k[1]; i++) if (l[i] == def) return 1;
+    if (!put) return 0;
+    if (rd(c + 0x27C, &m, 4) || m != k[1] || rd(c + 0x280, &draw, 8) || !heap(draw, m) || rd(draw, b, m)) return -1;
+    for (int s = 0; s < 3; s++) {
+        uint64_t old = part_def(SPARE[s]);
+        for (uint32_t i = 0; old && i < k[1]; i++) if (l[i] == old && !b[i])
+            return rd(at + 8 * i, &now, 8) || now != old || wr(at + 8 * i, &def, 8) < 0 || rd(at + 8 * i, &now, 8) || now != def ? -1 : 1;
+    }
+    return -1;
+}
+static int nitro_fit(int put) { /* the car the player is in: 1 has nitro, 0 has not, -1 no car or not one that can */
+    uint64_t car = 0, c; float v[2], one[2] = {1.f, 1.f}; int it;
+    if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0xB0)) || rd(c + 0xA4, v, 8) || !(v[0] >= 0.f && v[0] <= 100.f && v[1] >= 0.f && v[1] <= 100.f)) return -1;
+    if ((it = nitro_item(car, put)) < 0) return -1;
+    if (put && !(v[1] > 0.f) && (wr(c + 0xA4, one, 8) < 0 || rd(c + 0xA4, v, 8))) return -1;
+    return it && v[1] > 0.f;
 }
 static int nitro_size(const char *c) { /* 2/1, 5/1, 10/1: that size and on; .../0: off when it is the size in use */
     int x = atoi(c); const char *q = strchr(c, '/');
