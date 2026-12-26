@@ -831,6 +831,13 @@ static int go_to(const float *w) {
     memcpy(g_go.dst, w, 12); memcpy(g_last, g_go.from, 12); g_lastok = 1; g_go.t0 = now_ms(); g_go.phase = 1; g_goes++;
     float d = (w[0] - g_last[0]) * (w[0] - g_last[0]) + (w[1] - g_last[1]) * (w[1] - g_last[1]); g_go.hold = d > 1.5e6f ? 7000 : d > 2.5e5f ? 4000 : 2500; return 0;
 }
+/* The street in front of the two body shops seen so far, where the game takes the dents out: the nearer one. */
+static int go_shop(void) {
+    static const float SHOP[][3] = {{154.1f, 298.5f, 2.5f}, {1819.2f, 919.1f, 3.3f}}; float w[3], b = 0.f; int k = -1;
+    if (player() || here(w)) return -1;
+    for (int i = 0; i < 2; i++) { float x = SHOP[i][0] - w[0], y = SHOP[i][1] - w[1], d = x * x + y * y; if (k < 0 || d < b) { b = d; k = i; } }
+    return go_to(SHOP[k]);
+}
 /* The player's own marker on the map: VA_MARK u32 icon number (0 none), +0x10 x, y, z in world metres; a second copy of x, y at VA_MARK2. */
 #define VA_MARK 0xDBF5D60ull
 #define VA_MARK2 0xAEEC344ull
@@ -936,6 +943,28 @@ static int nitro_size(const char *c) { /* 2/1, 5/1, 10/1: that size and on; .../
     if (q[1] == '1') { g_nitx = x; on_nitro = 1; g_nit = -1.f; } else if (g_nitx == x) on_nitro = 0;
     return 0;
 }
+/* Repair, as the game's own body shop leaves a car (three recordings of it). Component 9: +0x30 a byte of damage for each of the 14
+ * lamps, +0x44 the lamps that are whole (0x3FFF), +0x40 the ones that are there and whole, +0x18 bit 0x200 "some are broken"; held on
+ * 200 of 200 cars. The dents themselves are not in the car's data: the damage record only holds how dented it is (+0x2A4, measured by
+ * the game every 30 s after a hit). Written to 0 it came back as it was, 0.4885, at the next hit, and the dents stayed on the picture. */
+#define LAMPS 14
+static uint64_t my_look(void) { uint64_t car = 0; return player() || rd(g_base + CAR_PTR, &car, 8) || !car ? 0 : vcomp(car, 9, VT_LOOK, 0x140); }
+static int lamps(int fix) { /* how many are broken, -1 without a car; 1 mends them, 2 breaks every one that is there and whole */
+    uint64_t c = my_look(); uint8_t b[16]; uint32_t m[2], f, br = 0; const uint64_t none = 0; int n = 0, r = 0;
+    if (!c || rd(c + 0x30, b, 16) || rd(c + 0x40, m, 8) || rd(c + 0x18, &f, 4)) return -1;
+    for (int i = 0; i < LAMPS; i++) if (b[i]) { br |= 1u << i; n++; }
+    if (m[1] != (0x3FFFu & ~br)) return -1; /* not the record this is about */
+    if (fix == 2) {
+        for (int i = 0; i < LAMPS; i++) if (m[0] >> i & 1) { b[i] = 0xFF; br |= 1u << i; }
+        m[0] &= ~br; m[1] = 0x3FFFu & ~br; f |= 0x200u;
+        return wr(c + 0x30, b, 8) < 0 || wr(c + 0x38, b + 8, 6) < 0 || wr(c + 0x40, m, 8) < 0 || wr(c + 0x18, &f, 4) < 0 ? -1 : 0;
+    }
+    if (!fix || !n) return n;
+    m[0] |= br; m[1] = 0x3FFF; f &= ~0x200u;
+    if (wr(c + 0x30, &none, 8) < 0 || wr(c + 0x38, &none, 6) < 0 || wr(c + 0x40, m, 8) < 0 || wr(c + 0x18, &f, 4) < 0) r = -1;
+    return r;
+}
+static float dent(void) { uint64_t r = car_row(); float v; return !r || rd(r + 0x2A4, &v, 4) || !(v >= 0.f && v <= 1.f) ? -1.f : v; }
 static int look_bit(int n, int set) { uint8_t b = LOOK[n]; return bit(g_lookrec + 0x18 + b / 8, (uint8_t)(1u << (b % 8)), set); }
 static void look_off(void) {
     if (g_look && g_lookrec && vcomp(g_lookcar, 9, VT_LOOK, 0x140) == g_lookrec) look_bit(g_look, 1);
@@ -1541,6 +1570,9 @@ static int serve(int fd) {
         else if (!strncmp(c, "nitro/1 ", 8)) { on_nitro = 1; g_nit = -1.f; }
         else if (!strncmp(c, "nitro/0 ", 8)) on_nitro = 0;
         else if (!strncmp(c, "nitro", 5)) res = nitro_size(c + 5);
+        else if (!strncmp(c, "lamps ", 6)) res = lamps(1);
+        else if (!strncmp(c, "lamps/0 ", 8)) res = lamps(2);
+        else if (!strncmp(c, "shop ", 5)) res = go_shop();
         else if (!strncmp(c, "vig/1 ", 6)) res = vig_sw(1);
         else if (!strncmp(c, "vig/0 ", 6)) res = vig_sw(0);
         else if (!strncmp(c, "dof/1 ", 6)) res = pic_sw(P_DOF, 1);
@@ -1572,8 +1604,8 @@ static int serve(int fd) {
     for (unsigned i = g_nlog > 12 ? g_nlog - 12 : 0; i < g_nlog && ll < (int)sizeof lg - 60; i++)
         ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
     uint64_t nc; float nit; int nb; nitro_at(&nc, &nit, &nb);
-    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, now_ms(), lg);
+    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"lamps\":%d,\"dent\":%.4f,\"now\":%u,\"log\":[%s]}",
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, lamps(0), (double)dent(), now_ms(), lg);
     reply(fd, "application/json", out, (size_t)l);
     return quit;
 }
