@@ -966,9 +966,18 @@ static int trk_kind(uint64_t it) { /* 1 to 5, 0 another item, -1 not an item */
     for (int i = 0; i < 5; i++) if (h[7] == TRK[i]) return i + 1;
     return 0;
 }
+/* What a car can do by its items: 160 bits at +0x260, always all the items' own bits (+0x58 of the definition) together: so in 90 of 90
+ * cars, but for one whose list had been changed here. Nitro is bits 18 and 54, a tracker 114. Written again after the list changes. */
+static int traits(uint64_t c, const uint64_t *l, uint32_t n) {
+    uint32_t all[5] = {0}, one[5], now[5];
+    for (uint32_t i = 0; i < n; i++) { if (trk_kind(l[i]) < 0 || !heap(l[i], 0x70) || rd(l[i] + 0x58, one, 20)) return -1; for (int j = 0; j < 5; j++) all[j] |= one[j]; }
+    if (rd(c + 0x260, now, 20)) return -1;
+    for (int j = 0; j < 5; j++) if (now[j] != all[j] && wr(c + 0x260 + 4 * (uint64_t)j, &all[j], 4) < 0) return -1; /* wr() takes 8 bytes at most */
+    return 0;
+}
 static void track(int take) { /* the car the player is in: g_trk its tracker (0 none, -1 no car), g_trkoff the one taken off it */
     static uint64_t l[MODS_MAX]; static uint8_t b[MODS_MAX];
-    uint64_t car = 0, c, at, draw; uint32_t k[2], m;
+    uint64_t car = 0, c, at, draw; uint32_t k[2], m; int done = 0;
     if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x1E, VT_MODS, 0x310)) || rd(c + 0x300, k, 8) || rd(c + 0x308, &at, 8)
         || !k[1] || k[1] > k[0] || k[1] > MODS_MAX || !heap(at, 8 * k[1])) { g_trk = -1; g_trkcar = 0; g_trkoff = 0; return; }
     if (car != g_trkcar) g_trkoff = 0;
@@ -981,11 +990,12 @@ static void track(int take) { /* the car the player is in: g_trk its tracker (0 
         if (!take || rd(c + 0x27C, &m, 4) || m != k[1] || rd(c + 0x280, &draw, 8) || !heap(draw, m) || rd(draw, b, m) || b[i]) continue;
         uint64_t in = i + 1 < k[1] && !b[i + 1] && !trk_kind(l[i + 1]) ? l[i + 1] : i && !b[i - 1] && !trk_kind(l[i - 1]) ? l[i - 1] : 0, now;
         if (!in || rd(at + 8 * i, &now, 8) || now != l[i] || wr(at + 8 * i, &in, 8) < 0 || rd(at + 8 * i, &now, 8) || now != in) continue;
-        l[i] = in; g_trkoff = kind; g_trk = 0;
+        l[i] = in; g_trkoff = kind; g_trk = 0; done = 1;
     }
+    if (done) traits(c, l, k[1]);
 }
 /* Fitting nitro. The game's own "override capacity" and "set level" write 1.0 to +0xA8 and +0xA4 of the engine (letilav0/VISE
- * docs/re-deep, MIT); with only those the bar was full but the button did nothing. The shop fits an item, NITROUS_BOOST_BASIC (Kerosene,
+ * docs/re-deep, MIT); with only those, or with the item but not its bits (traits()), the bar was full but the button did nothing. The shop fits an item, NITROUS_BOOST_BASIC (Kerosene,
  * MIT), so the car's list gets that one too, in the place of an item whose definition is empty: Security 7, Security 5 or Factory
  * Wheel Layout 15 (names from Kerosene's data). The list is not made longer, as the bytes that go with it have no room.
  * Definitions are found by name through the game's catalogue: +0x14 how many, +0x18 their low addresses, in the order of the names. */
@@ -1004,18 +1014,24 @@ static uint64_t part_def(uint32_t name) {
     d = (at & ~0xFFFFFFFFull) + p;
     return !heap(d, 0x20) || rd(d, &v, 8) || v != g_base + VT_MODITEM || rd(d + 0x1C, &h, 4) || h != name ? 0 : d;
 }
-static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list, 0 it is not, -1 no list to read */
+static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list and counted, 0 not, -1 no list to read */
     static const uint32_t SPARE[3] = {0x232BE68Au, 0xB2BFA7A8u, 0x785D7AF9u};
     static uint64_t l[MODS_MAX], def; static uint8_t b[MODS_MAX]; static int pid; uint64_t c, at, draw, now; uint32_t k[2], m;
     if (pid != g_pid || !def) { def = part_def(NITRO_ITEM); pid = g_pid; }
     if (!def || !(c = vcomp(car, 0x1E, VT_MODS, 0x310)) || rd(c + 0x300, k, 8) || rd(c + 0x308, &at, 8) || !k[1] || k[1] > k[0] || k[1] > MODS_MAX || !heap(at, 8 * k[1]) || rd(at, l, 8 * k[1])) return -1;
-    for (uint32_t i = 0; i < k[1]; i++) if (l[i] == def) return 1;
+    for (uint32_t i = 0; i < k[1]; i++) if (l[i] == def) {
+        uint32_t w[5], h[5]; if (rd(def + 0x58, w, 20) || rd(c + 0x260, h, 20)) return -1;
+        for (int j = 0; j < 5; j++) if (w[j] & ~h[j]) return !put ? 0 : traits(c, l, k[1]) ? -1 : 1;
+        return 1;
+    }
     if (!put) return 0;
     if (rd(c + 0x27C, &m, 4) || m != k[1] || rd(c + 0x280, &draw, 8) || !heap(draw, m) || rd(draw, b, m)) return -1;
     for (int s = 0; s < 3; s++) {
         uint64_t old = part_def(SPARE[s]);
-        for (uint32_t i = 0; old && i < k[1]; i++) if (l[i] == old && !b[i])
-            return rd(at + 8 * i, &now, 8) || now != old || wr(at + 8 * i, &def, 8) < 0 || rd(at + 8 * i, &now, 8) || now != def ? -1 : 1;
+        for (uint32_t i = 0; old && i < k[1]; i++) if (l[i] == old && !b[i]) {
+            if (rd(at + 8 * i, &now, 8) || now != old || wr(at + 8 * i, &def, 8) < 0 || rd(at + 8 * i, &now, 8) || now != def) return -1;
+            l[i] = def; return traits(c, l, k[1]) ? -1 : 1;
+        }
     }
     return -1;
 }

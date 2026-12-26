@@ -179,7 +179,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 ## Nitro takma (2026-12-27)
 
 - `/api/nitfit`: oyuncunun arabasında 0x12 parçasının +0xA8'i (kapasite) 0 ise +0xA4 ve +0xA8'e birlikte 1,0 yazar (oyunun kendi işlevleri de bunları yazıyor: letilav0/VISE, MIT). Yalnız bununla depo %100 göründü ama oyunda tuşa basınca ateşlenmedi.
-  Bu yüzden arabanın parça listesine (0x1E) dükkânın taktığı parça da konur: NITROUS_BOOST_BASIC 587B20F4 (Kerosene, MIT). Yeri, tanımı boş olan bir parçanınki: Security 7 (232BE68A), yoksa Security 5 (B2BFA7A8), yoksa Factory Wheel Layout 15 (785D7AF9). Sona eklenmez, +0x280 dizisinde yer yok. **Bu hâliyle ateşlendiği henüz oyunda görülmedi.**
+  Bu yüzden arabanın parça listesine (0x1E) dükkânın taktığı parça da konur: NITROUS_BOOST_BASIC 587B20F4 (Kerosene, MIT). Yeri, tanımı boş olan bir parçanınki: Security 7 (232BE68A), yoksa Security 5 (B2BFA7A8), yoksa Factory Wheel Layout 15 (785D7AF9). Sona eklenmez, +0x280 dizisinde yer yok. **Oyuncu denedi: bu ikisi yetmiyor, tuşa basınca ateşlenmedi.**
+- Üçüncü yer, 0x1E parçasındaki +0x260: 160 bitlik işaretler. Her zaman listedeki parçaların +0x58'deki kendi bitlerinin toplamı (90 arabanın 90'ında, listesine buradan dokunulan araba dışında). Nitro 18 ve 54. bit, takip cihazı 114. bit. Liste değişince `traits()` bunu yeniden yazar; takip cihazı sökülünce de. `nitfit` ancak liste ve bitler birlikte tamamsa 1 olur.
+- `wr()` bir seferde en çok 8 bayt yazar, daha uzunu sessizce -1 döner: bitler dörder bayt yazılır.
+- Üçü birlikteyken kayıtlar oyunun kendi parçalarıyla aynı düzende. **Bu hâliyle ateşlendiği henüz oyunda görülmedi.**
   JSON `nitfit`: 1 değerler ve parça tamam, 0 eksik, -1 arabada değil ya da takılamaz.
 - Parça tanımları adından bulunur: 0xCB80940'taki katalog (vt 0xA078970), +0x14 sayı (52.783), +0x18 tanımların 32 bitlik adresleri, ada göre sıralı.
 - Sayfa: isteklerin süre sınırı var (bakış 5 s, düğme 15 s) ve "Trainer yanıt vermiyor" ancak art arda dört bakış boşa çıkınca yazılır. Yeni sürüm kurulurken geçen birkaç saniyede çıkıyordu.
