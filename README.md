@@ -139,13 +139,15 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - `/api/clip/1|0`, `/api/clip/key/<1 ileri, 2 geri, 4 sol, 8 sağ, 16 yukarı, 32 aşağı>` (0,45 sn geçerli). En çok 80 m/sn. Kapanınca 15 sn izlenir, zeminin altına düşen yukarı alınır, olmazsa başladığı yere döner.
 - Hesap Mac'te sınandı (18), oyunda henüz denenmedi.
 
-## CheatRunner listesinin kalanı (2026-12-26, yarım)
+## CheatRunner listesinin kalanı (2026-12-26)
 
-- 33 hilenin 8'i koda "Master" kurar, 17'si ona bağlı, kalanı da koda yazar. Trainer'da veriyle yapılanlar: saat, yıldız, aranma, can, araba, ölümsüzlük, kondisyon, para, mermi, saati durdur, Mandy.
-- "Hava değişsin" (`/api/season/1|0`): 0xD6B2B08 u32 mevsim 0-3, hikâye 1'de tutuyor; hile bunu (ay+1)%12/3 yapıyor. Konulup geri alındığı sınandı, havanın gerçekten değiştiği oyunda görülmedi. `kur.sh` bu anahtarı geri açmaz.
-- 60 FPS: hilenin veri kısmını (0xAB01FE0) ViceTuner zaten yazıyor, sınır kalkmış; ölçülen 34-42.
-- Vinyet, alan derinliği, ışık parlaması: ViceTuner bunları kodla yapar, retail kopyada uygulamaz (sayfası açık gösterse de). Veri yolu adayı: 1407 değerlik dizi, güncelleme 0xD799580, çizim 0xD79AC40 (adım 0x1600 olabilir), vinyet sırası 741
-  (HSgod/ViceTuner src/offsets.h, vt_timecycle.h). Henüz okunmadı, oyun her karede yeniden yazıyor olabilir; asıl kaynak hava kayıtları (0xD6B2AE8 -> 181 kayıt x 0x50).
-- Tüp oksijeni ve birinci şahıs: veri yolu bulunmadı. "No clothing" yapılmayacak.
+- 33 hilenin 8'i koda "Master" kurar, 17'si ona bağlı, kalanı da koda yazar. Trainer'da veriyle yapılanlar: saat, yıldız, aranma, can, araba, ölümsüzlük, kondisyon, para, mermi, saati durdur, Mandy, hava, vinyet, bulanıklık, ışık parlaması. 60/40 FPS ve 1080p ViceTuner'dan (6160, `POST /api/config`, tek ayar da gönderilebilir).
+- "Hava değişsin" (`/api/season/1|0`): 0xD6B2B08 u32 mevsim 0-3, hikâye 1'de tutuyor; hile bunu (ay+1)%12/3 yapıyor. Konulup geri alındığı sınandı, havanın gerçekten değiştiği oyunda görülmedi.
+- Görüntü ayarları (01.003.001): 1411 ayar. Bilgi tablosu 0x9DA7924 (24 bayt: ad özeti, varsayılan, ...), şimdiki değerler 0xD6B4FE0 (güncelleme) ve 0xD6B66E0 (çizim). 672/673 bulanıklık, 743-745 vinyet rengi, 746 vinyet şiddeti, 747/748 aydınlık alanın boyutu, 749/750 iç/dış yarıçap, 833 ışık parlaması.
+- Efektler: 0xD6B2BC0 {ptr, u16 n}, 4592 kayıt; kayıt +0 u32 ayar sayısı, +4 yer, +8 ayarlar (12 bayt: u32 ayar, float değer, float), +0x38 ad özeti. Betik yuvası 0xD6B7E24 i32 sıra (-1 boş), +4 güç.
+- Bulanıklık ve ışık parlaması: hiçbir yerde kullanılmayan 1927 numaralı efekt doldurulup yuvaya konuyor. Oyun yuvayı kendi kullanıyorsa dokunulmuyor.
+- Vinyet yuvadan yapılamaz: arabadaki kararma 3550 (0xF2B6FE6C) ve 3551 (0x929AF883) efektlerinden, yuvadan sonra geliyor. Bu yüzden 746'sı 0'dan büyük bütün efektlerde (340 kadar) o değer kaynağında 0 yapılıyor, kapatınca ya da trainer kapanınca geri konuyor.
+- DİKKAT: 747/748'e dokunma. 0,001 yapılınca yavaş giderken ekranda yalnız ortada küçük bir oval kaldı (oyuncu fotoğrafla bildirdi, 26 Aralık).
+- Tüp oksijeni ve birinci şahıs: veri yolu bulunmadı. Oksijen için oyuncu tüple dalarken bakmak gerek. "No clothing" yapılmayacak.
 - Bütün belleği taramak oyunu yavaşlatıyor (34 -> 23,6 FPS ölçüldü, sonra toparladı): oyun oynanırken büyük tarama yapma.
-- 2026-12-26 oyuncu: "eve girince mandynin yüzü yine silindi" (önceki durum worn 32, head 0; yeni sürüm kurulunca worn 0, head 0, walk 0). Nedeni bulunmadı.
+- "Eve girince Mandy'nin yüzü silindi": o anda worn 0, head 0, walk 0 okundu. `mandy_step()` yalnız `worn > 0` iken yüzü geri getiriyordu; artık Lucia giyinikse (üstünde ne olursa olsun) deniyor. Evde sınanmadı.

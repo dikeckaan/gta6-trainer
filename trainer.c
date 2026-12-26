@@ -1023,8 +1023,8 @@ static int season(int on) {
 /* Picture: no dark corners, no blur of the distance, no lens flares. The game can lay one of its 4592 effects over the picture (a list of
  * setting number, value, 0); one that nothing uses is refilled with the settings wanted here and put on, as a script would do it. An effect
  * the game itself puts on is left alone. Effect: +0x00 how many settings, +0x04 room, +0x08 the settings, 12 bytes each. */
-enum { P_VIG = 1, P_DOF = 2, P_FLARE = 4 };
-static const struct { int bit; uint32_t id; float v; } PIC[] = {{P_VIG, 746, 0.f}, {P_VIG, 747, 0.001f}, {P_VIG, 748, 0.001f}, {P_DOF, 672, 1000.f}, {P_DOF, 673, 1.f}, {P_FLARE, 833, 0.f}};
+enum { P_DOF = 2, P_FLARE = 4 };
+static const struct { int bit; uint32_t id; float v; } PIC[] = {{P_DOF, 672, 1000.f}, {P_DOF, 673, 1.f}, {P_FLARE, 833, 0.f}};
 static const uint32_t PIC_OLD[6] = {653, 705, 706, 704, 746, 799}; /* the settings of the effect that is refilled */
 static int on_pic, g_pic, g_picn = -1; static uint64_t g_pico, g_picl; static uint8_t g_pic0[72];
 static float pic_now(uint32_t id) { float v = -1.f; return g_base && !rd(g_base + VA_TCVALS + id * 4ull, &v, 4) ? v : -1.f; }
@@ -1051,6 +1051,28 @@ static int pic_set(int want) { /* which of the three are wanted; 0 takes the eff
     g_pic = want; if (want && (now == -1 || now == g_picn)) { r = wr_clock(VA_TCNOW + 4, &one, 4); r |= wr_clock(VA_TCNOW, &g_picn, 4); }
     return r ? -1 : 0;
 }
+/* The dark corners come from the game's own effects (some 340 of them; driving slowly uses no. 3550), and those are laid on after the one
+ * above, so their strength (setting 746) is set to 0 where it is kept, and put back when switched off. 0 is what the game has on foot.
+ * 747 and 748 are the size of the bright part: never touch them, with 0 only a small oval in the middle is left. */
+#define VIG_ID 746u
+static struct { uint64_t a; float v; } g_vig[1024]; static int g_nvig, on_vig;
+static int vig_set(int on) {
+    static uint64_t base, l[8192]; static uint32_t e[512 * 3]; uint64_t a, o[2]; uint16_t n; int r = 0;
+    if (player()) return -1; if (base != g_base) { base = g_base; g_nvig = 0; }
+    if (!on) { const float none = 0.f; float v; while (g_nvig) { int k = g_nvig - 1; if (!rd(g_vig[k].a, &v, 4) && !memcmp(&v, &none, 4) && wr(g_vig[k].a, &g_vig[k].v, 4)) return -1; g_nvig--; } return 0; }
+    if (g_nvig) return 0; if (g_picn < 0) pic_find(); /* the one that is refilled above is not touched here */
+    if (rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
+    for (int i = 0; i < n; i++) {
+        if (i == g_picn || !heap(l[i], 0x60) || rd(l[i], o, 16)) continue;
+        uint32_t c = (uint32_t)o[0]; if (!c || c > 512 || !heap(o[1], c * 12) || rd(o[1], e, c * 12)) continue;
+        for (uint32_t k = 0; k < c && g_nvig < 1024; k++) {
+            const float none = 0.f; float v; memcpy(&v, &e[k * 3 + 1], 4); if (e[k * 3] != VIG_ID || !(v > 0.f && v <= 100.f)) continue;
+            g_vig[g_nvig].a = o[1] + k * 12 + 4; g_vig[g_nvig++].v = v; if (wr(g_vig[g_nvig - 1].a, &none, 4)) r = -1;
+        }
+    }
+    return g_nvig ? r : -1;
+}
+static int vig_sw(int on) { int r = vig_set(on); if (!r) on_vig = on; return r; }
 static int pic_sw(int bit, int on) { int w = on ? on_pic | bit : on_pic & ~bit, r = pic_set(w); if (!r) on_pic = w; return r; }
 /* The pursuit that outlives the stars ("heat"): records in the heap, no fixed way to them, so the heap is read through once, a part
  * a tick. +0x00 a count and 1, +0xC0 two counts, +0xD0 the level (six known hashes, 0 = over), +0xD4 always HEAT_NEXT. Setting the
@@ -1290,6 +1312,7 @@ static void tick(void) {
     if (on_freeze) freeze(1);
     if (on_season) season(1);
     if (on_pic) { static unsigned last; unsigned t = now_ms(); if (t - last >= 250) { last = t; pic_set(on_pic); } }
+    if (on_vig) { static unsigned last; unsigned t = now_ms(); if (t - last >= 2000) { last = t; vig_set(1); } } /* only does something after the game was started again */
     if (on_money) money();
     mandy_step();
     scan_step();
@@ -1370,8 +1393,8 @@ static int serve(int fd) {
         else if (!strncmp(c, "star/down ", 10)) res = star(-1);
         else if (!strncmp(c, "freeze/1 ", 9)) { res = freeze(1); on_freeze = res >= 0; }
         else if (!strncmp(c, "freeze/0 ", 9)) { on_freeze = 0; res = freeze(0); }
-        else if (!strncmp(c, "vig/1 ", 6)) res = pic_sw(P_VIG, 1);
-        else if (!strncmp(c, "vig/0 ", 6)) res = pic_sw(P_VIG, 0);
+        else if (!strncmp(c, "vig/1 ", 6)) res = vig_sw(1);
+        else if (!strncmp(c, "vig/0 ", 6)) res = vig_sw(0);
         else if (!strncmp(c, "dof/1 ", 6)) res = pic_sw(P_DOF, 1);
         else if (!strncmp(c, "dof/0 ", 6)) res = pic_sw(P_DOF, 0);
         else if (!strncmp(c, "flare/1 ", 8)) res = pic_sw(P_FLARE, 1);
@@ -1381,8 +1404,8 @@ static int serve(int fd) {
         else if (!strncmp(c, "time/", 5) && c[5] >= '0' && c[5] <= '2' && c[6] >= '0' && c[6] <= '9' && c[7] == ' ') res = set_hour((c[5] - '0') * 10 + c[6] - '0');
         else if (!strncmp(c, "heal ", 5)) res = heal();
         else if (!strncmp(c, "selftest ", 9)) res = selftest();
-        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; quit = 1; } /* a new version takes over: leave everything as it is */
-        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; quit = 1; }
+        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; } /* a new version takes over: leave everything as it is */
+        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; }
         else return 0;
     } else if (strncmp(q, "GET /api/state ", 15)) return 0;
     player(); Attr h, h2, t; other(); uint32_t w[2] = {0, 0};
@@ -1401,7 +1424,7 @@ static int serve(int fd) {
     for (unsigned i = g_nlog > 12 ? g_nlog - 12 : 0; i < g_nlog && ll < (int)sizeof lg - 60; i++)
         ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
     int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, !!(on_pic & P_VIG), !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, now_ms(), lg);
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, now_ms(), lg);
     reply(fd, "application/json", out, (size_t)l);
     return quit;
 }
