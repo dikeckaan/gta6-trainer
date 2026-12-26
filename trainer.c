@@ -1,0 +1,1438 @@
+/* gta6-trainer: data-only trainer for GTA VI PPSA01547 01.003.001.
+ * It never reads or writes the game's code. Every write goes to one small field of
+ * an object that was reached through the game's own tables and checked just before. */
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/user.h>
+#include <time.h>
+#include <unistd.h>
+#include <ps5/kernel.h>
+#include <ps5/mdbg.h>
+#include "page.h"
+#include "ptwalk_checked.h"
+
+#define PORT 6171
+#define TICK_MS 25
+#ifndef LAN
+#define LAN 0xC0A80200u /* 192.168.2.0/24 */
+#endif
+
+/* image offsets, 01.003.001 */
+#define A_FP1 0xA2A8638ull
+#define V_FP1 0x61F9980ull
+#define A_FP2 0xA2A8598ull
+#define V_FP2 0x61F5780ull
+#define A_PED 0xDBF8000ull
+#define A_KINDS 0xDC0927Cull
+#define A_TABLE 0xDC09288ull
+#define A_COMPS 0xDC09298ull
+#define A_POOL 0xDC092B0ull
+#define KINDS 77u
+#define PEDS 600u
+#define PED_SIZE 0x100u
+#define K_FLAGS 0x40u
+#define VT_FLAGS 0xA0AA370ull
+#define K_STAMINA 0x44u
+#define VT_STAMINA 0xA0AA4E0ull
+/* The car: its damage record appears in the pool of kind 24 at the first hit.
+ * +0x68, +0x6C, +0x70 are damage from 0 (none) to 1 (wrecked). */
+#define CAR_PTR 0xDC08030ull
+#define CAR_POOLS 0xE68C4F8ull
+#define CAR_VT 0x9F3B780ull
+#define CAR_ROW 0x8B0u
+#define CAR_DMG 0x68u
+/* Damage flags: a 0x28 byte component, bit 0x10 at +0x10 is what SET_ENTITY_INVINCIBLE sets.
+ * Unlimited ammo: one bit in the inventory object and one in the ped component.
+ * All three from GronedWaffel/Caminos-GTA-6-Mod-Menu (GPL-3.0-or-later), places checked on 01.003.001. */
+#define GROUP_PED 0xE68C4DCull
+#define VT_DFLAG 0x9F3B810ull
+#define DFLAG_BIT 0x10u
+#define K_INV 0x26u
+#define VT_INVC 0xA0A72F0ull
+#define VT_INV 0xA07D4D0ull
+#define INV_AMMO 0x44Eu
+#define INV_CAP 0x3C4u
+#define K_PEDC 0x0Fu
+#define VT_PEDC 0xA0A6770ull
+#define PEDC_AMMO 0x15D5u
+/* Dead Eye: component 0x41, two objects at +0x70 and +0x78; bit 0x20 at +0xBC is "unlimited",
+ * the first one holds the meter, an attribute like health, at +0x08 */
+#define K_FOCUS 0x41u
+#define VT_FOCUS 0xA0AA3B0ull
+#define VT_FOC0 0xA2C4CA0ull
+#define VT_FOC1 0xA2C5420ull
+#define FOC_BIT 0x20u
+#define K_WANTED 0x4Au
+#define VT_WANTED 0xA0AA680ull
+#define WANTED 0x5EF8u /* u32 points, u32 stars */
+/* second table of the same 600 peds: health */
+#define B_CAP 0xE68C4D8ull
+#define B_TABLE 0xE68C4E8ull
+#define B_COMPS 0xE68C4F8ull
+#define B_KINDS 61u
+#define K_HEALTH 24u
+#define VT_HOLDER 0x9F3B780ull
+#define VT_HEALTH 0xA263AA0ull
+/* Health and stamina are the same kind of object, an attribute:
+ *   +0x00 u32 capacity, u32 count; +0x08 pointer to records of 0x44 bytes;
+ *   +0x44 floats: sum of the bases, maximum, sum of the caps, current.
+ * Those four are only totals: the game works them out again from the records at every hit.
+ * A record holds current/base/cap/scale, each scrambled with the key word after it
+ * (scheme from firmanjml/gta6-web-menu, src/stamina.c). */
+#define AT_TOTAL 0x44u
+#define REC 0x44u
+#define R_CUR 0x04u
+#define R_BASE 0x0Cu
+#define R_CAP 0x14u
+#define R_SCALE 0x1Cu
+#define HP_BIG 900000.f
+#define ST_BIG 5000.f
+
+/* flags 120 and 121 mark the two main characters; ordinary people have neither */
+#define HERO_WORD 0x1Cu /* word 3 */
+#define HERO_BITS 0x03000000u
+/* ped flags 1049 and 540 in the bit array at +0x10 */
+#define GOD_A 0x93u /* byte 3 of word 32 */
+#define GOD_A_BIT 0x02u
+#define GOD_B 0x53u /* byte 3 of word 16 */
+#define GOD_B_BIT 0x10u
+
+typedef struct { char u[45]; char message[3075]; } notify_t;
+int sceKernelSendNotificationRequest(int, notify_t *, size_t, int);
+int sceKernelGetAppInfo(pid_t, void *);
+
+struct region { uint64_t s, e; int prot, type; };
+static struct region *g_r; static unsigned g_nr;
+static pid_t g_pid; static uint64_t g_base;
+static char g_msg[160] = "Hazır";
+typedef struct { uint64_t ped; uint32_t id; uint64_t flags, stamina, wanted, health, focus, dflag; } Char;
+static Char g_p, g_q; /* the game's player pointer; the other main character */
+static float g_low[2] = {-1.f, -1.f}; static unsigned g_hits[2]; /* lowest health seen, falls seen */
+static int on_flip, on_ammo, on_carry, on_car, on_focus, on_god, on_stamina, on_health, on_wanted;
+
+static unsigned g_writes, g_fail;
+
+static void say(const char *m) {
+    notify_t n; memset(&n, 0, sizeof n);
+    snprintf(n.message, sizeof n.message, "%s", m);
+    sceKernelSendNotificationRequest(0, &n, sizeof n, 0);
+}
+static int find_game(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0; uint8_t *b, *p; g_pid = 0; g_base = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return -1;
+    sz += sz / 4; if (!(b = malloc(sz))) return -1;
+    if (sysctl(mib, 4, b, &sz, NULL, 0)) { free(b); return -1; }
+    for (p = b; p < b + sz;) {
+        struct kinfo_proc *k = (struct kinfo_proc *)p;
+        if (k->ki_structsize <= 0) break;
+        p += k->ki_structsize;
+        if (strncmp(k->ki_comm, "eboot.bin", 9) || k->ki_pid <= 0) continue;
+        uint8_t info[0x100]; memset(info, 0, sizeof info);
+        if (sceKernelGetAppInfo(k->ki_pid, info)) continue;
+        for (size_t i = 0; i + 9 <= sizeof info; i++) if (!memcmp(info + i, "PPSA01547", 9)) g_pid = k->ki_pid;
+    }
+    free(b);
+    if (!g_pid) return -1;
+    uint32_t h; intptr_t a;
+    if (kernel_dynlib_handle(g_pid, "eboot.bin", &h)) { g_pid = 0; return -1; }
+    a = kernel_dynlib_mapbase_addr(g_pid, h);
+    if (a <= 0) { g_pid = 0; return -1; }
+    g_base = (uint64_t)a; return 0;
+}
+static int load_maps(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)g_pid};
+    size_t sz = 0; uint8_t *b, *p; unsigned cap = 0;
+    free(g_r); g_r = NULL; g_nr = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) || !sz) return -1;
+    sz += sz / 4 + 4096; if (!(b = malloc(sz))) return -1;
+    if (sysctl(mib, 4, b, &sz, NULL, 0)) { free(b); return -1; }
+    for (p = b; p + offsetof(struct kinfo_vmentry, kve_path) <= b + sz;) {
+        struct kinfo_vmentry *k = (struct kinfo_vmentry *)p;
+        if (k->kve_structsize <= 0 || p + k->kve_structsize > b + sz) break;
+        p += k->kve_structsize;
+        if (g_nr == cap) { cap = cap ? cap * 2 : 512; struct region *n = realloc(g_r, cap * sizeof *n); if (!n) break; g_r = n; }
+        g_r[g_nr++] = (struct region){k->kve_start, k->kve_end, k->kve_protection, k->kve_type};
+    }
+    free(b); return g_nr ? 0 : -1;
+}
+static const struct region *region(uint64_t a, uint64_t n) {
+    for (unsigned i = 0; i < g_nr; i++) if (a >= g_r[i].s && a + n <= g_r[i].e && a + n > a) return &g_r[i];
+    return NULL;
+}
+static int rd(uint64_t a, void *o, size_t n) {
+    const struct region *r = region(a, n);
+    if (!r || !(r->prot & 1) || (r->prot & 4) || (r->type == KVME_TYPE_DEVICE && (r->prot != 3 || r->e - r->s < (16u << 20)))) return -1;
+    return mdbg_copyout(g_pid, (intptr_t)a, o, n);
+}
+/* heap only: read/write, never executable, one of the game's large pools */
+static int heap(uint64_t a, size_t n) {
+    const struct region *r = region(a, n);
+    return r && r->prot == 3 && r->type == KVME_TYPE_DEVICE && r->e - r->s >= (16u << 20) && a >= 0x1000000000ull && a < 0x1200000000ull;
+}
+static struct timespec g_t0;
+static unsigned now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (unsigned)((t.tv_sec - g_t0.tv_sec) * 1000 + (t.tv_nsec - g_t0.tv_nsec) / 1000000); }
+static int same_player(void) {
+    uint64_t p; uint32_t id;
+    return g_p.ped && !rd(g_base + A_PED, &p, 8) && p == g_p.ped && !rd(p + 0x9C, &id, 4) && id == g_p.id;
+}
+static int g_rc; /* why the last write was refused */
+/* the second character: still the same entity in the same slot of the pool */
+static int same_other(void) { uint32_t id; return g_q.ped && !rd(g_q.ped + 0x9C, &id, 4) && id == g_q.id; }
+static int wr(uint64_t a, const void *v, size_t n) {
+    uint8_t back[8], line[64];
+    if (n > sizeof back || !heap(a & ~63ull, 64) || !same_player()) { g_rc = 100; g_fail++; return -1; }
+    for (int i = 0; i < 4; i++) { /* the line can change between the two reads: try again */
+        if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
+        g_rc = ptwalk_write_checked((uint32_t)g_pid, a, v, n, line);
+        if (g_rc != 9) break;
+    }
+    if (g_rc) { g_fail++; return -1; }
+    g_writes++;
+    return rd(a, back, n) || memcmp(back, v, n) ? 1 : 0;
+}
+static uint64_t component(uint64_t ped, uint32_t id, uint32_t kind, uint64_t vt, uint32_t min) {
+    uint64_t tab, comps, h[2], c[2]; uint16_t i; uint32_t slot = id & 0x1FFFF;
+    if (rd(g_base + A_TABLE, &tab, 8) || rd(g_base + A_COMPS, &comps, 8)) return 0;
+    if (rd(tab + (uint64_t)(slot * KINDS + kind) * 2, &i, 2) || i == 0xFFFF) return 0;
+    if (rd(comps + 16ull * kind, h, 16)) return 0;
+    uint32_t st = (uint32_t)h[1]; if (st < min || st > 0x20000) return 0;
+    uint64_t a = h[0] + (uint64_t)i * st;
+    if (!heap(a, min) || rd(a, c, 16) || c[0] != g_base + vt || (c[1] & ~15ull) != ped) return 0;
+    return a;
+}
+static uint64_t health(uint64_t ped, uint32_t id) {
+    uint32_t n[2]; uint64_t tab, comps, h[2], c[2], y, x, v; uint16_t i;
+    if (rd(g_base + B_CAP, n, 8) || n[0] != PEDS || n[1] != B_KINDS || rd(g_base + B_TABLE, &tab, 8) || rd(g_base + B_COMPS, &comps, 8)) return 0;
+    if (rd(tab + (uint64_t)((id & 0x1FFFF) * B_KINDS + K_HEALTH) * 2, &i, 2) || i == 0xFFFF || rd(comps + 16ull * K_HEALTH, h, 16)) return 0;
+    uint32_t st = (uint32_t)h[1]; if (st < 0x28 || st > 0x20000) return 0;
+    uint64_t a = h[0] + (uint64_t)i * st;
+    if (!heap(a, 0x28) || rd(a, c, 16) || c[0] != g_base + VT_HOLDER || c[1] != ped) return 0;
+    if (rd(a + 0x20, &y, 8) || !heap(y, 0x70) || rd(y, &v, 8) || v != g_base + VT_HEALTH) return 0;
+    if (rd(y + 0x68, &x, 8) || !heap(x, 0x60) || rd(x + 0x10, &v, 8) || v != y) return 0;
+    return x;
+}
+static int attach(void) {
+    uint64_t a, b;
+    if (g_pid && !kill(g_pid, 0) && g_nr) return 0;
+    memset(&g_p, 0, sizeof g_p); memset(&g_q, 0, sizeof g_q);
+    if (find_game()) { snprintf(g_msg, sizeof g_msg, "Oyun açık değil"); return -1; }
+    if (load_maps()) { g_pid = 0; snprintf(g_msg, sizeof g_msg, "Bellek haritası okunamadı"); return -1; }
+    if (rd(g_base + A_FP1, &a, 8) || rd(g_base + A_FP2, &b, 8) || a != g_base + V_FP1 || b != g_base + V_FP2) {
+        g_pid = 0; snprintf(g_msg, sizeof g_msg, "Oyun sürümü 01.003.001 değil ya da henüz yükleniyor"); return -1;
+    }
+    return 0;
+}
+static int comp_ok(uint64_t a, uint64_t vt) { uint64_t c[2]; return a && !rd(a, c, 16) && c[0] == g_base + vt && (c[1] & ~15ull) == g_p.ped; }
+/* a character's records can appear after the character does, or move: look the lost ones up again, at most twice a second */
+static void refresh(void) {
+    static unsigned last; unsigned t = now_ms();
+    if (last && t - last < 500) return;
+    last = t ? t : 1;
+    if (!comp_ok(g_p.stamina ? g_p.stamina - 0x18 : 0, VT_STAMINA)) { g_p.stamina = component(g_p.ped, g_p.id, K_STAMINA, VT_STAMINA, 0x70); if (g_p.stamina) g_p.stamina += 0x18; }
+    if (!comp_ok(g_p.focus, VT_FOCUS)) g_p.focus = component(g_p.ped, g_p.id, K_FOCUS, VT_FOCUS, 0x80);
+    if (!comp_ok(g_p.wanted, VT_WANTED)) g_p.wanted = component(g_p.ped, g_p.id, K_WANTED, VT_WANTED, WANTED + 8);
+    if (!g_p.health) g_p.health = health(g_p.ped, g_p.id);
+}
+static int player(void) {
+    uint64_t pool, obj, ped; uint32_t n[2], id, kinds;
+    if (attach()) return -1;
+    if (same_player() && g_p.flags) { refresh(); return 0; }
+    memset(&g_p, 0, sizeof g_p); memset(&g_q, 0, sizeof g_q);
+    snprintf(g_msg, sizeof g_msg, "Karakter bekleniyor");
+    if (load_maps()) return -1;
+    if (rd(g_base + A_PED, &ped, 8) || !ped || !heap(ped, PED_SIZE) || rd(ped + 0x9C, &id, 4)) return -1;
+    if ((id & 0x3E0000) != 0x60000 || (id & 0x1FFFF) >= PEDS) return -1;
+    if (rd(g_base + A_KINDS, &kinds, 4) || kinds != KINDS || rd(g_base + A_POOL, &pool, 8) || rd(pool, &obj, 8) || rd(pool + 8, n, 8)) return -1;
+    if (n[0] != PED_SIZE || n[1] != PEDS || obj + (uint64_t)(id & 0x1FFFF) * PED_SIZE != ped) return -1;
+    g_p.ped = ped; g_p.id = id;
+    g_p.flags = component(ped, id, K_FLAGS, VT_FLAGS, 0x128);
+    g_p.stamina = component(ped, id, K_STAMINA, VT_STAMINA, 0x70); if (g_p.stamina) g_p.stamina += 0x18;
+    g_p.focus = component(ped, id, K_FOCUS, VT_FOCUS, 0x80);
+    g_p.wanted = component(ped, id, K_WANTED, VT_WANTED, WANTED + 8);
+    g_p.health = health(ped, id);
+    if (!g_p.flags) { memset(&g_p, 0, sizeof g_p); memset(&g_q, 0, sizeof g_q); snprintf(g_msg, sizeof g_msg, "Karakter kaydı doğrulanamadı"); return -1; }
+    snprintf(g_msg, sizeof g_msg, "Oyuna bağlı");
+    return 0;
+}
+/* looks for the other main character through the ped table; called about once a second */
+static void other(void) {
+    static uint16_t t[PEDS * KINDS]; uint64_t tab, comps, pool, obj, h[2], own; uint32_t w, id;
+    if (!g_p.flags || (same_other() && g_q.health)) return;
+    memset(&g_q, 0, sizeof g_q);
+    if (rd(g_base + A_TABLE, &tab, 8) || rd(tab, t, sizeof t) || rd(g_base + A_COMPS, &comps, 8) || rd(comps + 16ull * K_FLAGS, h, 16)) return;
+    if (rd(g_base + A_POOL, &pool, 8) || rd(pool, &obj, 8)) return;
+    for (unsigned i = 0; i < PEDS; i++) {
+        uint16_t x = t[i * KINDS + K_FLAGS]; if (x == 0xFFFF) continue;
+        uint64_t c = h[0] + (uint64_t)x * (uint32_t)h[1], ped = obj + (uint64_t)i * PED_SIZE;
+        if (ped == g_p.ped || !heap(c, 0x20) || rd(c + 8, &own, 8) || (own & ~15ull) != ped || rd(c + HERO_WORD, &w, 4) || !(w & HERO_BITS)) continue;
+        if (!heap(ped, PED_SIZE) || rd(ped + 0x9C, &id, 4) || (id & 0x3E0000) != 0x60000 || (id & 0x1FFFF) != i) continue;
+        Char q = {ped, id, component(ped, id, K_FLAGS, VT_FLAGS, 0x128), 0, 0, health(ped, id), 0, 0};
+        if (q.flags && q.health) { g_q = q; return; }
+    }
+}
+static int god_one(uint64_t flags, int want) {
+    uint8_t a, b, na, nb; int r = 0;
+    if (!flags || rd(flags + GOD_A, &a, 1) || rd(flags + GOD_B, &b, 1)) return -1;
+    /* both bits are clear unless a trainer set them */
+    if (want) { na = a | GOD_A_BIT; nb = b | GOD_B_BIT; }
+    else { na = (uint8_t)(a & ~GOD_A_BIT); nb = (uint8_t)(b & ~GOD_B_BIT); }
+    if (na != a) r |= wr(flags + GOD_A, &na, 1);
+    if (nb != b) r |= wr(flags + GOD_B, &nb, 1);
+    return r;
+}
+/* the damage flags of a character; found again when the record moved */
+static uint64_t dflag(Char *c) {
+    uint8_t g[0x40]; uint32_t kinds; uint64_t q[2], tab, pools, h[2]; uint16_t i; uint8_t t;
+    if (c->dflag && !rd(c->dflag, q, 16) && q[0] == g_base + VT_DFLAG && (q[1] & ~15ull) == c->ped) return c->dflag;
+    c->dflag = 0;
+    if (!c->ped || rd(g_base + GROUP_PED, g, sizeof g)) return 0;
+    memcpy(&kinds, g, 4); memcpy(&tab, g + 0x0C, 8); memcpy(&pools, g + 0x1C, 8); t = g[0x3B];
+    if (kinds != B_KINDS || t >= B_KINDS || rd(tab + (uint64_t)((c->id & 0x1FFFF) * kinds + t) * 2, &i, 2) || i == 0xFFFF || rd(pools + 16ull * t, h, 16) || (uint32_t)h[1] != 0x28) return 0;
+    uint64_t a = h[0] + (uint64_t)i * 0x28;
+    if (!heap(a, 0x28) || rd(a, q, 16) || q[0] != g_base + VT_DFLAG || (q[1] & ~15ull) != c->ped) return 0;
+    return c->dflag = a;
+}
+static int dflag_set(Char *c, int want) {
+    uint64_t a = dflag(c); uint8_t v, n;
+    if (!a || rd(a + 0x10, &v, 1)) return -1;
+    n = want ? v | DFLAG_BIT : (uint8_t)(v & ~DFLAG_BIT);
+    return n == v ? 0 : wr(a + 0x10, &n, 1);
+}
+static int dflag_on(Char *c) { uint64_t a = dflag(c); uint8_t v; return a && !rd(a + 0x10, &v, 1) && (v & DFLAG_BIT); }
+static int god(int want) {
+    if (player()) return -1;
+    /* the character mark (GOD_A/GOD_B) makes the game drain Dead Eye 2.5 a second and refuse to start it: it stays
+     * clear. The damage mark stops the damage and leaves Dead Eye alone (measured 2026-12-25, with controls). */
+    other(); if (same_other()) { god_one(g_q.flags, 0); dflag_set(&g_q, want); }
+    return god_one(g_p.flags, 0) | dflag_set(&g_p, want);
+}
+/* the two characters' inventories, with what they held before */
+static struct { uint64_t ped, inv, pedc; uint8_t a0, p0; int32_t cap0[2]; int have_a, have_c; } g_inv[2];
+static int inv_find(void) {
+    uint64_t c, pc, inv, v; int k;
+    if (player() || !(c = component(g_p.ped, g_p.id, K_INV, VT_INVC, 0x20)) || !(pc = component(g_p.ped, g_p.id, K_PEDC, VT_PEDC, 0x15D8))) return -1;
+    if (rd(c + 0x18, &inv, 8) || !heap(inv, 0x450) || rd(inv, &v, 8) || v != g_base + VT_INV) return -1;
+    for (k = 0; k < 2 && g_inv[k].ped != g_p.ped; k++) {}
+    if (k == 2) for (k = 0; k < 2 && g_inv[k].ped; k++) {}
+    if (k == 2) k = 0;
+    if (g_inv[k].ped != g_p.ped || g_inv[k].inv != inv || g_inv[k].pedc != pc) { memset(&g_inv[k], 0, sizeof g_inv[k]); g_inv[k].ped = g_p.ped; g_inv[k].inv = inv; g_inv[k].pedc = pc; }
+    return k;
+}
+static int inv_ok(int k) {
+    uint64_t v, q[2];
+    return g_inv[k].ped && !rd(g_inv[k].inv, &v, 8) && v == g_base + VT_INV && !rd(g_inv[k].pedc, q, 16) && q[0] == g_base + VT_PEDC && (q[1] & ~15ull) == g_inv[k].ped;
+}
+static int bit(uint64_t a, uint8_t m, int want) {
+    uint8_t v, n; if (rd(a, &v, 1)) return -1;
+    n = want ? v | m : (uint8_t)(v & ~m); return n == v ? 0 : wr(a, &n, 1);
+}
+static int ammo(int want) {
+    int r = 0, k;
+    if (!want) {
+        for (k = 0; k < 2; k++) if (g_inv[k].have_a) { if (inv_ok(k)) r |= bit(g_inv[k].inv + INV_AMMO, 1, g_inv[k].a0) | bit(g_inv[k].pedc + PEDC_AMMO, 8, g_inv[k].p0); g_inv[k].have_a = 0; }
+        return r;
+    }
+    if ((k = inv_find()) < 0) return -1;
+    if (!g_inv[k].have_a) {
+        uint8_t a, b; if (rd(g_inv[k].inv + INV_AMMO, &a, 1) || rd(g_inv[k].pedc + PEDC_AMMO, &b, 1)) return -1;
+        g_inv[k].a0 = a & 1; g_inv[k].p0 = !!(b & 8); g_inv[k].have_a = 1;
+    }
+    return bit(g_inv[k].inv + INV_AMMO, 1, 1) | bit(g_inv[k].pedc + PEDC_AMMO, 8, 1);
+}
+static int carry(int want) {
+    int r = 0, k; int32_t c[2], big = 64;
+    if (!want) {
+        for (k = 0; k < 2; k++) if (g_inv[k].have_c) { if (inv_ok(k)) r |= wr(g_inv[k].inv + INV_CAP, &g_inv[k].cap0[0], 4) | wr(g_inv[k].inv + INV_CAP + 4, &g_inv[k].cap0[1], 4); g_inv[k].have_c = 0; }
+        return r;
+    }
+    if ((k = inv_find()) < 0 || rd(g_inv[k].inv + INV_CAP, c, 8)) return -1;
+    if (c[0] == big && c[1] == big) return 0;
+    if (c[0] < 0 || c[0] > big || c[1] < 0 || c[1] > big) return -1;
+    if (!g_inv[k].have_c) { g_inv[k].cap0[0] = c[0] == big ? 2 : c[0]; g_inv[k].cap0[1] = c[1] == big ? 2 : c[1]; g_inv[k].have_c = 1; }
+    if (c[0] != big) r |= wr(g_inv[k].inv + INV_CAP, &big, 4);
+    if (c[1] != big) r |= wr(g_inv[k].inv + INV_CAP + 4, &big, 4);
+    return r;
+}
+static uint32_t rol(uint32_t x, unsigned c) { c &= 31; return c ? (x << c) | (x >> (32 - c)) : x; }
+static uint32_t ror(uint32_t x, unsigned c) { return rol(x, 32 - (c & 31)); }
+static uint32_t word(const uint8_t *r, unsigned o) { uint32_t v; memcpy(&v, r + o, 4); return v; }
+static float fl(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
+static uint32_t bits(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
+static float dec_cur(const uint8_t *r) { uint32_t k = ror(word(r, 0x08), 18); return fl(~rol(ror(word(r, R_CUR) ^ k, 16), (k & 15) + 2)); }
+static float dec_base(const uint8_t *r) { uint32_t k = ror(word(r, 0x10), 18); return fl(~ror(rol(word(r, R_BASE) ^ k, (k & 15) + 3), 16)); }
+static float dec_cap(const uint8_t *r) { uint32_t k = ror(word(r, 0x18), 17); return fl(~rol(ror(word(r, R_CAP) ^ k, 16), (k & 15) + 4)); }
+static float dec_scale(const uint8_t *r) { uint32_t k = ror(word(r, 0x20), 17); return fl(~ror(rol(word(r, R_SCALE) ^ k, (k & 15) + 5), 16)); }
+static uint32_t enc_cur(const uint8_t *r, float v) { uint32_t k = ror(word(r, 0x08), 18); return rol(ror(~bits(v), (k & 15) + 2), 16) ^ k; }
+static uint32_t enc_base(const uint8_t *r, float v) { uint32_t k = ror(word(r, 0x10), 18); return ror(rol(~bits(v), 16), (k & 15) + 3) ^ k; }
+static uint32_t enc_cap(const uint8_t *r, float v) { uint32_t k = ror(word(r, 0x18), 17); return rol(ror(~bits(v), (k & 15) + 4), 16) ^ k; }
+static float full(const uint8_t *r) { float v = dec_base(r) * dec_scale(r), c = dec_cap(r); return v > c ? c : v; }
+
+typedef struct { uint64_t at, arr; unsigned n, best; uint8_t r[8][REC]; float t[4], cur, max; } Attr;
+/* reads an attribute and checks that every record decodes to sane numbers */
+static int attr_read(uint64_t at, Attr *a) {
+    uint32_t n[2]; float top = -1.f;
+    memset(a, 0, sizeof *a); a->at = at;
+    if (!at || rd(at, n, 8) || n[1] < 1 || n[1] > 8 || n[0] < n[1] || n[0] > 64 || rd(at + 8, &a->arr, 8) || !heap(a->arr, n[1] * REC)) return -1;
+    a->n = n[1];
+    if (rd(a->arr, a->r, a->n * REC) || rd(at + AT_TOTAL, a->t, 16)) return -1;
+    for (unsigned i = 0; i < a->n; i++) {
+        float c = dec_cur(a->r[i]), b = dec_base(a->r[i]), k = dec_cap(a->r[i]), s = dec_scale(a->r[i]);
+        if (!(c >= 0.f && c < 1e7f) || !(b >= 0.f && b < 1e6f) || !(k >= 0.f && k < 1e6f) || !(s >= 0.f && s <= 10.f)) return -1;
+        a->cur += c; a->max += full(a->r[i]); if (k > top) { top = k; a->best = i; }
+    }
+    return 0;
+}
+static int put(uint64_t a, uint32_t now, uint32_t v) { return now == v ? 0 : wr(a, &v, 4); }
+/* every record's current part back to its full value; never on a dead character */
+static int attr_fill(Attr *a, int from_zero) {
+    int r = 0; if (a->cur <= 0.f && !from_zero) return -1;
+    for (unsigned i = 0; i < a->n; i++) if (dec_cur(a->r[i]) < full(a->r[i]) * 0.99f) r |= put(a->arr + i * REC + R_CUR, word(a->r[i], R_CUR), enc_cur(a->r[i], full(a->r[i])));
+    if (a->t[3] < a->max * 0.99f || a->t[3] > a->max * 1.01f) r |= wr(a->at + AT_TOTAL + 12, &a->max, 4);
+    return r;
+}
+typedef struct { float big, base0, cap0; } Boost; /* base0/cap0: the character's own record */
+static Boost g_hp = {HP_BIG, 50.5f, 150.5f}, g_hq = {HP_BIG, 50.5f, 150.5f}, g_st = {ST_BIG, 26.f, 52.f};
+static int attr_boost(uint64_t at, Boost *o, int want) {
+    Attr a; if (attr_read(at, &a) || a.cur <= 0.f) return -1;
+    uint8_t *r = a.r[a.best]; uint64_t ra = a.arr + a.best * REC; float b = dec_base(r), c = dec_cap(r), nb = want ? o->big : o->base0, nc = want ? o->big : o->cap0; int res = 0;
+    if (want && b < 1000.f) {
+        float sum = 0; for (unsigned i = 0; i < a.n; i++) sum += dec_base(a.r[i]);
+        /* the records must add up to the game's own total, or to the one it had worked out while this was on */
+        float ours = sum - b + o->big;
+        if ((sum < a.t[0] - 1.f || sum > a.t[0] + 1.f) && (ours < a.t[0] - 1.f || ours > a.t[0] + 1.f)) return -1;
+        o->base0 = b; o->cap0 = c;
+    }
+    if (!want && b < 1000.f) return 0;
+    res |= put(ra + R_CAP, word(r, R_CAP), enc_cap(r, nc)) | put(ra + R_BASE, word(r, R_BASE), enc_base(r, nb));
+    if (res < 0 || attr_read(at, &a)) return -1;
+    float t[2] = {a.max, a.max}, cur = full(a.r[a.best]); r = a.r[a.best];
+    if (!want) {
+        float sum = 0; t[1] = 0;
+        for (unsigned i = 0; i < a.n; i++) { t[1] += dec_cap(a.r[i]); sum += dec_base(a.r[i]); }
+        if (a.t[0] < sum - 0.5f || a.t[0] > sum + 0.5f) res |= wr(at + AT_TOTAL, &sum, 4);
+    }
+    if (dec_cur(r) < cur * 0.9f || dec_cur(r) > cur * 1.01f) res |= put(ra + R_CUR, word(r, R_CUR), enc_cur(r, cur));
+    if (a.t[1] < t[0] * 0.99f || a.t[1] > t[0] * 1.01f || a.t[2] < t[1] * 0.99f || a.t[2] > t[1] * 1.01f)
+        res |= wr(at + AT_TOTAL + 4, &t[0], 4) | wr(at + AT_TOTAL + 8, &t[1], 4);
+    if (a.t[3] < t[0] * 0.9f || a.t[3] > t[0] * 1.01f) res |= wr(at + AT_TOTAL + 12, &t[0], 4);
+    return res;
+}
+/* the last falls in health: milliseconds since the trainer started, character, before, after */
+static struct { unsigned ms, who; float a, b; } g_log[12]; static unsigned g_nlog;
+static void note(int i, uint64_t at) {
+    static float last[2] = {-1.f, -1.f}; Attr a;
+    if (attr_read(at, &a)) return;
+    if (last[i] >= 0.f && a.cur < last[i] - 0.5f && a.max > 0.f) { g_hits[i]++; g_log[g_nlog % 12].ms = now_ms(); g_log[g_nlog % 12].who = (unsigned)i; g_log[g_nlog % 12].a = last[i]; g_log[g_nlog++ % 12].b = a.cur; if (g_low[i] < 0.f || a.cur < g_low[i]) g_low[i] = a.cur; }
+    last[i] = a.cur;
+}
+static int tank(int want) {
+    if (player()) return -1;
+    other(); if (same_other()) attr_boost(g_q.health, &g_hq, want);
+    return attr_boost(g_p.health, &g_hp, want);
+}
+static int stamina(int want) { return player() ? -1 : attr_boost(g_p.stamina, &g_st, want); }
+static int focus_objs(uint64_t *f) {
+    uint64_t v;
+    if (!g_p.focus || rd(g_p.focus + 0x70, f, 16)) return -1;
+    if (!heap(f[0], 0xC0) || !heap(f[1], 0xC0) || rd(f[0], &v, 8) || v != g_base + VT_FOC0 || rd(f[1], &v, 8) || v != g_base + VT_FOC1) return -1;
+    return 0;
+}
+static int focus(int want) {
+    uint64_t f[2]; Attr a; int r;
+    if (player() || focus_objs(f)) return -1;
+    /* the "unlimited" bit kept Dead Eye from starting on 01.003.001: it stays clear, the meter is refilled */
+    r = bit(f[0] + 0xBC, FOC_BIT, 0) | bit(f[1] + 0xBC, FOC_BIT, 0);
+    if (want && !attr_read(f[0] + 8, &a) && a.max > 0.f && a.cur < a.max - 0.04f) r |= attr_fill(&a, 1); /* the game takes about 2.5 a second, all the time */
+    return r;
+}
+static uint64_t g_car, g_row; static float g_dmg[3], g_peak[3]; static unsigned g_fix;
+/* the damage record of the car the player sits in; 0 when on foot or not hit yet */
+/* cars nearby get the invincibility bit before the player gets in: the record the bit lives in
+ * exists on every parked car and is dropped, once it holds nothing, when the player takes the car */
+#define GUARD 48
+static struct { uint64_t rec, own; } g_guard[GUARD]; static int g_carflag; static unsigned g_lost, g_kept;
+static int rec_ok(uint64_t rec, uint64_t own) { uint64_t q[2]; return !rd(rec, q, 16) && q[0] == g_base + VT_DFLAG && (q[1] & ~15ull) == own; }
+static float dist2(uint64_t a, uint64_t b) {
+    float p[4], q[4], d[3]; int16_t s[2], t[2]; if (rd(a + 0x70, p, 16) || rd(b + 0x70, q, 16)) return 1e12f;
+    memcpy(s, p + 3, 4); memcpy(t, q + 3, 4); /* a place is x, y inside a 32 m square, z, and the square's two numbers */
+    d[0] = (float)(s[0] - t[0]) * 32.f + p[0] - q[0]; d[1] = (float)(s[1] - t[1]) * 32.f + p[1] - q[1]; d[2] = p[2] - q[2];
+    return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+}
+/* a car taken from traffic has no record. One is not made up: the record of a parked car that is far away and
+ * holds nothing, or only its own bit (4), is handed over, table entry and owner together, so the pool's own
+ * bookkeeping stays right and the game frees the slot with whichever car holds it. */
+#define V_KINDS 63u
+#define VEHS 700u
+static unsigned g_lent, g_lentbad, g_donors;
+static int veh_index(uint64_t v, uint32_t *n) {
+    uint32_t id; if (!heap(v, 0x100) || rd(v + 0x9C, &id, 4) || (id & 0x3E0000) != 0x40000 || (id & 0x1FFFF) >= VEHS) return -1;
+    *n = id & 0x1FFFF; return 0;
+}
+static int lend(uint64_t car, uint64_t donor, uint64_t rec, uint32_t slot, const uint8_t *g) {
+    uint32_t kinds, ci, di, v, on = DFLAG_BIT; uint64_t tab, q[2]; uint16_t a, d, none = 0xFFFF, s16 = (uint16_t)slot;
+    memcpy(&kinds, g, 4); memcpy(&tab, g + 0x0C, 8);
+    if (kinds != V_KINDS || g[0x3B] >= V_KINDS || slot >= 0xFFFF || car == donor || veh_index(car, &ci) || veh_index(donor, &di)) return -1;
+    if (car - ci * 0x100ull != donor - di * 0x100ull) return -1;
+    uint64_t ta = tab + ((uint64_t)ci * kinds + g[0x3B]) * 2, td = tab + ((uint64_t)di * kinds + g[0x3B]) * 2;
+    if (!heap(ta, 2) || !heap(td, 2) || rd(ta, &a, 2) || rd(td, &d, 2) || a != none || d != s16) return -1;
+    if (rd(rec, q, 16) || q[0] != g_base + VT_DFLAG || q[1] != donor || rd(rec + 0x10, &v, 4) || (v & ~4u)) return -1;
+    if (wr(td, &none, 2)) return -1;
+    if (wr(rec + 8, &car, 8)) { wr(td, &s16, 2); return -1; }
+    if (wr(rec + 0x10, &on, 4) || wr(ta, &s16, 2)) { wr(rec + 8, &donor, 8); wr(rec + 0x10, &v, 4); wr(td, &s16, 2); return -1; }
+    return 0;
+}
+static void guard(int want) {
+    static unsigned last; static uint8_t buf[0x28 * 100]; uint8_t g[0x40], v; uint64_t pools, h[2], car = 0, drec = 0, down = 0; uint32_t dslot = 0; float best = 60.f * 60.f; unsigned donors = 0;
+    if (player()) return;
+    if (want && last && now_ms() - last < 250) return;
+    last = now_ms() | 1; rd(g_base + CAR_PTR, &car, 8);
+    for (int k = 0; k < GUARD; k++) if (g_guard[k].rec) {
+        if (!rec_ok(g_guard[k].rec, g_guard[k].own)) { if (g_guard[k].own == car) g_lost++; g_guard[k].rec = 0; continue; }
+        if (!want || (g_guard[k].own != car && dist2(g_guard[k].own, g_p.ped) > 80.f * 80.f)) { bit(g_guard[k].rec + 0x10, DFLAG_BIT, 0); g_guard[k].rec = 0; }
+    }
+    g_carflag = 0;
+    if (!want || rd(g_base + GROUP_PED - 0x238, g, sizeof g)) return;
+    memcpy(&pools, g + 0x1C, 8); if (g[0x3B] > 100 || rd(pools + 16ull * g[0x3B], h, 16) || (uint32_t)h[1] != 0x28) return;
+    for (unsigned i = 0; i < 12; i++) {
+        uint64_t at = h[0] + (uint64_t)i * sizeof buf;
+        if (!heap(at, sizeof buf) || rd(at, buf, sizeof buf)) goto scanned;
+        for (unsigned j = 0; j < 100; j++) {
+            uint64_t q[2], own, rec = at + j * 0x28u; uint32_t id; memcpy(q, buf + j * 0x28u, 16); v = buf[j * 0x28u + 0x10];
+            if (q[0] != g_base + VT_DFLAG) { if (q[0]) goto scanned; continue; }
+            own = q[1] & ~15ull; if (!own || !heap(own, 0x100) || rd(own + 0x9C, &id, 4) || (id & 0x3E0000) != 0x40000) continue;
+            if (own == car && (v & DFLAG_BIT)) { g_carflag = 1; g_kept++; }
+            uint32_t all; memcpy(&all, buf + j * 0x28u + 0x10, 4);
+            if (!(all & ~4u) && own != car && q[1] == own) { float x = dist2(own, g_p.ped); if (x > 60.f * 60.f && x < 1e11f) { donors++; if (x > best) { best = x; drec = rec; down = own; dslot = i * 100 + j; } } }
+            if ((v & DFLAG_BIT) || (own != car && dist2(own, g_p.ped) > 25.f * 25.f)) continue;
+            for (int k = 0; k < GUARD; k++) if (!g_guard[k].rec) { if (rec_ok(rec, own) && !bit(rec + 0x10, DFLAG_BIT, 1)) { g_guard[k].rec = rec; g_guard[k].own = own; if (own == car) g_carflag = 1; } break; }
+        }
+    }
+scanned:
+    g_donors = donors;
+    static uint64_t tried; static unsigned tries; uint32_t ci;
+    if (car != tried) { tried = car; tries = 0; }
+    if (!g_carflag && car && drec && tries < 4 && !veh_index(car, &ci) && dist2(car, g_p.ped) < 12.f * 12.f) {
+        tries++;
+        if (!lend(car, down, drec, dslot, g)) { g_carflag = 1; g_lent++; for (int k = 0; k < GUARD; k++) if (!g_guard[k].rec) { g_guard[k].rec = drec; g_guard[k].own = car; break; } } else g_lentbad++;
+    }
+}
+static uint64_t car_row(void) {
+    static unsigned last; uint64_t v = 0, q[2], h[2], pools; uint32_t id;
+    if (player() || rd(g_base + CAR_PTR, &v, 8) || !v || !heap(v, 0x100)) { g_car = g_row = 0; return 0; }
+    if (v != g_car) { g_car = v; g_row = 0; last = 0; memset(g_peak, 0, sizeof g_peak); }
+    if (g_row && !rd(g_row, q, 16) && q[0] == g_base + CAR_VT && q[1] == v) return g_row;
+    g_row = 0;
+    if (last && now_ms() - last < 300) return 0;
+    last = now_ms() | 1;
+    if (rd(v + 0x9C, &id, 4) || (id & 0x3E0000) != 0x40000 || rd(g_base + CAR_POOLS, &pools, 8) || rd(pools + 16 * 24, h, 16) || (uint32_t)h[1] != CAR_ROW) return 0;
+    for (unsigned i = 0; i < 600; i++) {
+        uint64_t a = h[0] + (uint64_t)i * CAR_ROW;
+        if (!heap(a, CAR_ROW) || rd(a, q, 16)) break;
+        if (q[0] == g_base + CAR_VT && q[1] == v) return g_row = a;
+    }
+    return 0;
+}
+static int car(int want) {
+    uint64_t r = car_row(); int res = 0; memset(g_dmg, 0, sizeof g_dmg);
+    if (!r || rd(r + CAR_DMG, g_dmg, 12)) return 0;
+    for (int i = 0; i < 3; i++) {
+        float f = g_dmg[i], z = 0.f;
+        if (!(f >= 0.f && f <= 1.f)) return -1;
+        if (f > g_peak[i]) g_peak[i] = f;
+        if (want && i != 1 && f > 0.f && f < 1.f) { /* the middle one is the share of burst tyres, worked out by the game */ res |= wr(r + CAR_DMG + 4u * (unsigned)i, &z, 4); g_fix++; }
+    }
+    return res;
+}
+static int heal(void) {
+    Attr a; if (player()) return -1;
+    other(); if (same_other() && !attr_read(g_q.health, &a)) attr_fill(&a, 0);
+    return attr_read(g_p.health, &a) ? -1 : attr_fill(&a, 0);
+}
+/* both characters: the one not played kept its own stars. The u32 at +0x5F04 (6) looks like the highest level,
+ * but the game writes it back with every new crime, so setting it to 0 does not help. */
+static int wanted_one(uint64_t rec) {
+    uint32_t w[2], z[2] = {0, 0};
+    if (!rec || rd(rec + WANTED, w, 8) || w[1] > 6) return -1;
+    return w[0] | w[1] ? wr(rec + WANTED, z, 8) : 0;
+}
+static int no_wanted(void) {
+    int r; if (player()) return -1;
+    r = wanted_one(g_p.wanted); other();
+    if (same_other()) { if (!g_q.wanted) g_q.wanted = component(g_q.ped, g_q.id, K_WANTED, VT_WANTED, WANTED + 8); wanted_one(g_q.wanted); }
+    return r;
+}
+/* The search that stays after the stars are gone: component 0x4A keeps the game clock (ms) at +0x56B0, three areas of 0x1E0 bytes from
+ * +0x56C0 (end of the search at +0x1CC) and three blocks of 24 records of 0x170 bytes from +0x5F80 (end at +0x10+0xC0). Only the end
+ * times are brought forward to a second from now; the game closes the search itself. */
+/* An area that still holds the description of the player (+0x1B0 state, +0x118.. car, +0x168 clothes, times) gets the values of an
+ * untouched area of the same component; only with no stars and no points. A record of an old crime loses its two "active" marks. */
+static const uint16_t AREA_F[] = {0x1B0, 0x1CC, 0x118, 0x11C, 0x168, 0x78, 0xD8, 0x104, 0x10C, 0x1B4, 0x1B8, 0x1C4, 0x1C8};
+static int area_reset(uint64_t rec) {
+    static uint8_t a[3][0x1E0]; uint32_t v, w[2]; int c = -1, r = 0;
+    if (rd(rec + WANTED, w, 8) || w[0] || w[1]) return -2;
+    for (int i = 0; i < 3; i++) if (rd(rec + 0x56C0 + 0x1E0ull * (unsigned)i, a[i], 0x1E0)) return -1;
+#define AF(i, o) (memcpy(&v, a[i] + (o), 4), v)
+    for (int i = 2; i >= 0 && c < 0; i--) {
+        uint32_t t0 = AF(i, 0x78);
+        if (t0 && !AF(i, 0x1B0) && !AF(i, 0x1CC) && !AF(i, 0x118) && !AF(i, 0x11C) && !AF(i, 0x168) && AF(i, 0xD8) == t0 && AF(i, 0x104) == t0 && AF(i, 0x10C) == t0
+            && AF(i, 0x1B4) == t0 && AF(i, 0x1B8) == t0 && AF(i, 0x1C4) == t0 && AF(i, 0x1C8) == t0) c = i;
+    }
+    if (c < 0) return -3;
+    for (int i = 0; i < 3; i++) for (unsigned k = 0; k < sizeof AREA_F / sizeof *AREA_F; k++) {
+        uint32_t n = AF(c, AREA_F[k]);
+        if (AF(i, AREA_F[k]) != n) r |= wr(rec + 0x56C0 + 0x1E0ull * (unsigned)i + AREA_F[k], &n, 4);
+    }
+#undef AF
+    return r;
+}
+static int marks_off(uint64_t rec) {
+    uint32_t n, m, z = 0; int r = 0;
+    for (int k = 0; k < 3; k++) {
+        uint64_t b = rec + 0x5F80 + 0x2290ull * (unsigned)k;
+        if (rd(b, &n, 4)) return -1;
+        if ((n & 0xFF) != 24) continue; /* the next byte is a counter of the game, not part of the size */
+        for (int i = 0; i < 24; i++) {
+            uint64_t e = b + 0x10 + 0x170ull * (unsigned)i;
+            if (rd(e + 0x64, &m, 4)) return -1;
+            if (m && !(m & ~0x10001u)) r |= wr(e + 0x64, &z, 4) | wr(e + 0x38, &z, 4);
+        }
+    }
+    return r;
+}
+/* +0x5680/+0x5684: -1 while the police see the player, two times (?) once the stars start to cool down; they stay as they were when the
+ * stars are taken away in the middle of it. Back to the game's own -1, only with no stars and no points. */
+static int timer_off(uint64_t rec) {
+    float f[2]; uint32_t w[2]; static const float none[2] = {-1.f, -1.f};
+    if (rd(rec + WANTED, w, 8) || rd(rec + 0x5680, f, 8)) return -1;
+    if (w[0] || w[1] || (f[0] == -1.f && f[1] == -1.f)) return 0;
+    if (!(f[0] >= -1.f && f[0] < 100000.f && f[1] >= -1.f && f[1] < 100000.f)) return -4;
+    return wr(rec + 0x5680, none, 8);
+}
+static int cool_one(uint64_t rec, int what) {
+    uint32_t now, t, n; int r = 0;
+    if (!rec || rd(rec + 0x56B0, &now, 4) || !now || now > 0x7F000000u) return -1;
+    if (what & 1) for (int i = 0; i < 3; i++) {
+        uint64_t a = rec + 0x56C0 + 0x1E0ull * (unsigned)i + 0x1CC;
+        if (rd(a, &t, 4)) return -1;
+        if (t > now + 1000 && t < now + 7200000u) { t = now + 1000; r |= wr(a, &t, 4); }
+    }
+    if (what & 2) for (int k = 0; k < 3; k++) {
+        uint64_t b = rec + 0x5F80 + 0x2290ull * (unsigned)k;
+        if (rd(b, &n, 4)) return -1;
+        if ((n & 0xFF) != 24) continue; /* the next byte is a counter of the game, not part of the size */
+        for (int i = 0; i < 24; i++) {
+            uint64_t a = b + 0x10 + 0x170ull * (unsigned)i + 0xC0;
+            if (rd(a, &t, 4)) return -1;
+            if (t > now + 1000 && t < now + 7200000u) { t = now + 1000; r |= wr(a, &t, 4); }
+        }
+    }
+    if (what & 4) r |= area_reset(rec);
+    if (what & 8) r |= marks_off(rec);
+    if (what & 16) r |= timer_off(rec);
+    return r;
+}
+static int cool(int what) {
+    int r; if (player()) return -1;
+    r = cool_one(g_p.wanted, what); other(); if (same_other() && g_q.wanted) cool_one(g_q.wanted, what);
+    return r;
+}
+/* Taking the stars away makes the game start a search of about 35 minutes in area 0 (measured 2026-12-25), the cooldown that never
+ * ended: while the stars are kept at zero it is taken back at once, the records of the crimes once a second. */
+static void search_off(void) {
+    static uint32_t last; uint32_t v = 0, w = 0;
+    for (int i = 0; i < 3 && g_p.wanted; i++) if (!rd(g_p.wanted + 0x56C0 + 0x1E0ull * (unsigned)i + 0x1B0, &w, 4)) v |= w;
+    if (!v && (uint32_t)now_ms() - last < 1000) return;
+    last = (uint32_t)now_ms(); cool(31);
+}
+/* a car on its roof or side is hopped up and turned in the air: only the speed and spin of its physics body
+ * are written, the game does the moving. Body: component 0x32 +0xC0; +0x88 mass, +0xB0 inertia along the
+ * car's axes, +0x130 momentum, +0x140 angular momentum, +0x180 speed, +0x190 spin, +0x1A0 right/front/up. */
+#define VA_COUNT 0xDBF7FB0ull
+#define VA_CAP 0xDBF7FC0ull
+#define VA_ROWS 0xDBF7FD0ull
+#define VA_POOLS 0xDBF7FE0ull
+#define VA_KINDS 51u
+#define VT_K32 0xA1DF660ull
+#define VT_BODY 0xA1E0140ull
+static unsigned g_flips, g_flipok; static float g_upz = 2.f;
+static uint64_t body(uint64_t car) {
+    uint32_t n, k, cap; uint64_t rows, pools, h[2], q[3], c, b; uint16_t x;
+    if (veh_index(car, &n) || rd(g_base + VA_COUNT, &k, 4) || rd(g_base + VA_CAP, &cap, 4) || k != VA_KINDS || cap != VEHS) return 0;
+    if (rd(g_base + VA_ROWS, &rows, 8) || rd(g_base + VA_POOLS, &pools, 8) || rd(rows + ((uint64_t)n * k + 0x32) * 2, &x, 2) || x == 0xFFFF || rd(pools + 16 * 0x32, h, 16)) return 0;
+    c = h[0] + (uint64_t)x * (uint32_t)h[1];
+    if ((uint32_t)h[1] < 0xC8 || !heap(c, 0xC8) || rd(c, q, 16) || q[0] != g_base + VT_K32 || (q[1] & ~15ull) != car || rd(c + 0xC0, &b, 8)) return 0;
+    if (!heap(b, 0x220) || (b & 15) || rd(b, q, 24) || q[0] != g_base + VT_BODY || q[2] != car) return 0;
+    return b;
+}
+static float root(float x) { return __builtin_sqrtf(x); }
+static float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static int put3(uint64_t a, const float *v) { return wr(a, v, 8) | wr(a + 8, v + 2, 4); }
+/* The speed the solver really works with: body +0x40 -> instance (vt, +0x40 = car) +0x20 -> solver body (vt, +8 = instance, +0x28 mass);
+ * +0xD0/+0xE0 speed and turning, +0x150/+0x160 and +0x170/+0x180 the same before and after a step. The collider only copies it. */
+#define VT_INST 0xA311010ull
+#define VT_SOLV 0xA302858ull
+#define VT_SOLV2 0xA3029B8ull
+static uint64_t solver(uint64_t car, uint64_t b, float m) {
+    uint64_t e, g, q[2], c; float gm;
+    if (rd(b + 0x40, &e, 8) || !heap(e, 0x60) || (e & 15) || rd(e, q, 8) || q[0] != g_base + VT_INST || rd(e + 0x40 + 8, &c, 8) || c != car) return 0;
+    if (rd(e + 0x20, &g, 8) || !heap(g, 0x260) || (g & 15) || rd(g, q, 16) || (q[0] != g_base + VT_SOLV && q[0] != g_base + VT_SOLV2) || q[1] != e || rd(g + 0x28, &gm, 4)) return 0;
+    return gm > m * 0.9f && gm < m * 1.1f ? g : 0;
+}
+static uint64_t g_solv; static int g_solvok;
+/* +0x10 counts how long the body has been at rest; once it is full (1000) the solver throws away any speed it is given. */
+static int drive(int at, const float *v) { int r = 0; uint32_t o = 0; if (!g_solv) return 0; if (!rd(g_solv + 0x10, &o, 4) && o && o <= 1000) { o = 0; r = wr(g_solv + 0x10, &o, 4); } for (int i = 0; i < 3; i++) r |= put3(g_solv + (uint64_t)(i ? 0x130 + 0x20 * i : 0xD0) + (uint64_t)at, v); return r; }
+/* Police: what follows the player is not the stars but a law incident (pool at VA_LAW: base, u32 size, u32 count, +0x20 generations,
+ * +0x28 mask; a live slot has generation & mask == mask). +0x2A78 is the suspect's entity number, and the incident copies his place
+ * many times a second. A suspect who is gone is an everyday case for the game, so the number is replaced by "nobody" (0x1FFFF). */
+#define VA_LAW 0xCC90020ull
+#define VT_LAW 0xA2D2A90ull
+#define LAW_SIZE 0xB2B0u
+#define LAW_MAX 42u
+static int on_law, g_laws, g_lawlive = -1;
+static void law(void) {
+    uint64_t pool, base, gens, vt; uint32_t h[2], mask, g[LAW_MAX], who, a = 0, c = 0; int live = 0;
+    if (player() || rd(g_p.ped + 0x9C, &a, 4) || (same_other() && rd(g_q.ped + 0x9C, &c, 4))) return;
+    if (rd(g_base + VA_LAW, &pool, 8) || !heap(pool, 0x40) || rd(pool, &base, 8) || rd(pool + 8, h, 8) || h[0] != LAW_SIZE || h[1] != LAW_MAX || !heap(base, (uint64_t)LAW_SIZE * LAW_MAX)
+        || rd(pool + 0x20, &gens, 8) || !heap(gens, sizeof g) || rd(pool + 0x28, &mask, 4) || !mask || rd(gens, g, sizeof g)) { g_lawlive = -1; return; }
+    for (uint32_t i = 0; i < LAW_MAX; i++) {
+        uint64_t e = base + (uint64_t)i * LAW_SIZE; if (~g[i] & mask) continue;
+        live++; if (rd(e, &vt, 8) || vt != g_base + VT_LAW || rd(e + 0x2A78, &who, 4) || (who & 0x3E0000u) != 0x60000u || (who != a && who != c)) continue;
+        who = 0x1FFFFu; if (!wr(e + 0x2A78, &who, 4)) g_laws++;
+    }
+    g_lawlive = live;
+}
+static int g_roll, g_rolls, g_fast; /* g_roll: /api/roll tips the standing car over once, to see the correction work; g_fast: a turn is under way */
+#include "tip.h"
+/* The pose the physics goes by is the instance's own (+0x50 right, +0x60 forward, +0x70 up, +0x80 place, 16 bytes each); all
+ * other copies are written over from it. A car that has come to rest on its side or roof is raised and turned there in small
+ * steps, speed held at zero, then let go. Every step starts from the pose just read, so a lost write only costs a step. */
+typedef struct { uint64_t car; unsigned since, start, last, rest, wait_ms; float z0, upz; int over; } turn_t;
+static turn_t g_mine, g_test; static uint64_t g_testcar; static int g_testroll;
+static int flip_one(turn_t *T, uint64_t car, int *roll, float far) {
+    uint64_t b, e; float d[0x170 / 4], M[16]; unsigned t = now_ms() | 1; const float zero[3] = {0, 0, 0};
+    if (T->car != car) { memset(T, 0, sizeof *T); T->car = car; }
+    T->upz = 2.f; g_solv = 0;
+    if (!car || !(b = body(car)) || dist2(car, g_p.ped) > far * far || rd(b + 0x80, d, sizeof d) || !(g_solv = solver(car, b, d[2])) || rd(b + 0x40, &e, 8) || rd(e + 0x50, M, sizeof M)) { T->since = T->start = 0; return 0; }
+    const float *v = d + 0x100 / 4, *w = d + 0x110 / 4, *up = M + 8; float high = d[2] > 4000.f ? 1.6f : 1.f;
+    if (!upright(M) || !(d[2] > 50.f && d[2] < 200000.f) || !(dot(v, v) < 40000.f) || !(dot(w, w) < 10000.f)) { T->since = T->start = 0; return 0; }
+    T->upz = up[2];
+    if (T->start) {
+        int done = (T->over ? up[2] < -0.96f : up[2] > 0.985f) && M[14] - T->z0 > high * 0.7f;
+        if (done || t - T->start > 2000) {
+            drive(0, zero); drive(0x10, zero); if (!T->over) g_flipok += done;
+            T->rest = t; T->wait_ms = done ? 1500 : 500; T->start = T->since = 0; return 1;
+        }
+        if (t - T->last < 8) return 1;
+        T->last = t; tip(M, 0.045f, T->over); if (M[14] < T->z0 + high) M[14] += 0.05f;
+        drive(0, zero); drive(0x10, zero); for (int i = 0; i < 4; i++) put3(e + 0x50 + 16u * (unsigned)i, M + 4 * i);
+        return 1;
+    }
+    int slow = dot(v, v) < 25.f && dot(w, w) < 4.f;
+    if (*roll && slow && up[2] > 0.9f) { *roll = 0; g_rolls++; T->over = 1; T->start = t; T->z0 = M[14]; return 1; }
+    if (up[2] < 0.35f && slow && (!T->rest || t - T->rest > T->wait_ms)) { if (!T->since) T->since = t; else if (t - T->since > 700) { T->over = 0; T->start = t; T->z0 = M[14]; g_flips++; return 1; } }
+    else T->since = 0;
+    return 0;
+}
+static void flip(void) {
+    uint64_t car = 0; g_fast = 0; g_upz = 2.f; if (player()) return;
+    if (g_testcar) { g_fast |= flip_one(&g_test, g_testcar, &g_testroll, 1500.f); if (g_test.upz > 1.5f) g_testcar = 0; }
+    if (!rd(g_base + CAR_PTR, &car, 8) && car) g_fast |= flip_one(&g_mine, car, &g_roll, 80.f);
+    g_solvok = g_solv != 0; g_upz = car ? g_mine.upz : 2.f;
+}
+/* Moving the player: on foot component 0x38 +0x28 is the same kind of instance as a car's (+0x80 place, +0x40 = character). */
+#define VT_K38 0xA0AA1A0ull
+static struct { int on, how; uint64_t ent, inst, prox, move; float p[4], w[4]; unsigned until; } g_tp;
+static void square(float *p, const float *w) { /* world metres -> place */
+    int16_t s[2]; for (int i = 0; i < 2; i++) { s[i] = (int16_t)__builtin_floorf(w[i] / 32.f + 0.5f); p[i] = w[i] - 32.f * (float)s[i]; } p[2] = w[2]; memcpy(p + 3, s, 4);
+}
+static int world(uint64_t at, float *w) { float p[4]; int16_t s[2]; if (rd(at, p, 16)) return -1; memcpy(s, p + 3, 4); w[0] = p[0] + 32.f * (float)s[0]; w[1] = p[1] + 32.f * (float)s[1]; w[2] = p[2]; return 0; }
+static uint64_t inst_of(uint64_t *ent) { /* of the car when in one, else of the character */
+    uint64_t c = 0, b, e, q[2]; if (player()) return 0;
+    if (!rd(g_base + CAR_PTR, &c, 8) && c) { if (!(b = body(c)) || rd(b + 0x40, &e, 8)) return 0; }
+    else { c = g_p.ped; if (!(b = component(g_p.ped, g_p.id, 0x38, VT_K38, 0x30)) || rd(b + 0x28, &e, 8)) return 0; }
+    if (!heap(e, 0x100) || (e & 15) || rd(e, q, 8) || q[0] != g_base + VT_INST || rd(e + 0x48, q, 8) || q[0] != c) return 0;
+    *ent = c; return e;
+}
+static int put_place(uint64_t at, const float *p) { return wr(at, p, 8) | wr(at + 8, p + 2, 8); }
+static void tp_step(void) {
+    if (!g_tp.on) return; if ((int)(now_ms() - g_tp.until) > 0) { g_tp.on = 0; return; }
+    if (g_tp.how & 1) put_place(g_tp.inst + 0x80, g_tp.p); if (g_tp.how & 2) put_place(g_tp.ent + 0x70, g_tp.p);
+    if (g_tp.prox && (g_tp.how & 4)) put_place(g_tp.prox + 0x190, g_tp.p); if (g_tp.prox && (g_tp.how & 8)) put_place(g_tp.prox + 0x210, g_tp.p);
+    if (g_tp.move && (g_tp.how & 16)) put_place(g_tp.move + 0x70, g_tp.w); if (g_tp.move && (g_tp.how & 32)) { wr(g_tp.move + 0xE0, g_tp.w, 8); wr(g_tp.move + 0xE8, g_tp.w + 2, 4); } if (g_tp.move && (g_tp.how & 64)) put_place(g_tp.move + 0x510, g_tp.w);
+}
+static int tp_test(const char *c) { /* how/ms/dx/dy/dz, whole metres, at most 20 */
+    int v[5]; float w[3]; if (sscanf(c, "%d/%d/%d/%d/%d", v, v + 1, v + 2, v + 3, v + 4) != 5 || v[1] < 1 || v[1] > 3000) return -1;
+    for (int i = 2; i < 5; i++) if (v[i] < -20 || v[i] > 20) return -1;
+    if (!(g_tp.inst = inst_of(&g_tp.ent)) || world(g_tp.inst + 0x80, w)) return -1;
+    for (int i = 0; i < 3; i++) w[i] += (float)v[i + 2]; square(g_tp.p, w); memcpy(g_tp.w, w, 12); g_tp.w[3] = g_tp.p[3]; g_tp.how = v[0]; g_tp.prox = g_tp.move = 0;
+    if (g_tp.ent == g_p.ped) {
+        uint64_t k, o, vt; if ((k = component(g_p.ped, g_p.id, 0x22, 0xA0A7150ull, 0x70)) && !rd(k + 0x68, &o, 8) && heap(o, 0x220) && !rd(o, &vt, 8) && vt == g_base + 0xA2A92E0ull) g_tp.prox = o;
+        g_tp.move = component(g_p.ped, g_p.id, 0x32, 0xA2E6538ull, 0x640);
+    } g_tp.until = now_ms() + (unsigned)v[1]; g_tp.on = 1; tp_step(); return 0;
+}
+/* Test: every copy of the character's place in its components and what they point to, shifted together or in part. */
+#define COPIES 90
+static struct { uint64_t at; uint16_t k, a, b; uint8_t loc; } g_cp[COPIES]; static int g_ncp, g_lo, g_hi; static unsigned g_cpend;
+static void copies_in(const uint8_t *d, uint32_t n, uint64_t at, uint32_t k, uint32_t a, const float *w, const float *p) {
+    for (uint32_t o = 0; o + 16 <= n && g_ncp < COPIES; o += 16) {
+        float v[4]; memcpy(v, d + o, 16); int loc = v[0] - p[0] < 0.6f && p[0] - v[0] < 0.6f && v[1] - p[1] < 0.6f && p[1] - v[1] < 0.6f;
+        if (!loc && !(v[0] - w[0] < 0.6f && w[0] - v[0] < 0.6f && v[1] - w[1] < 0.6f && w[1] - v[1] < 0.6f)) continue;
+        if (!(v[2] - w[2] < 0.6f && w[2] - v[2] < 0.6f)) continue; int have = 0; for (int i = 0; i < g_ncp; i++) have |= g_cp[i].at == at + o; if (have) continue;
+        g_cp[g_ncp].at = at + o; g_cp[g_ncp].k = (uint16_t)k; g_cp[g_ncp].a = (uint16_t)a; g_cp[g_ncp].b = (uint16_t)o; g_cp[g_ncp++].loc = (uint8_t)loc;
+    }
+}
+static int copies(void) {
+    static uint8_t d[0x3000], e[0x300]; uint64_t tab, comps, h[2], c[2], x; float w[3], p[4]; uint16_t i; uint32_t slot = g_p.id & 0x1FFFF;
+    g_ncp = 0; if (player() || world(g_p.ped + 0x70, w) || rd(g_p.ped + 0x70, p, 16) || rd(g_base + A_TABLE, &tab, 8) || rd(g_base + A_COMPS, &comps, 8)) return -1;
+    for (uint32_t k = 0; k < KINDS; k++) {
+        if (rd(tab + (uint64_t)(slot * KINDS + k) * 2, &i, 2) || i == 0xFFFF || rd(comps + 16ull * k, h, 16)) continue;
+        uint32_t st = (uint32_t)h[1], n = st < sizeof d ? st : (uint32_t)sizeof d; uint64_t a = h[0] + (uint64_t)i * st; if (st < 0x20 || st > 0x20000 || !heap(a, n) || rd(a, d, n)) continue;
+        memcpy(c, d, 16); if ((c[1] & ~15ull) != g_p.ped) continue; copies_in(d, n, a, k, 0xFFFF, w, p);
+        for (uint32_t o = 16; o + 8 <= n && o < 0x800; o += 8) { memcpy(&x, d + o, 8); if ((x & 15) || !heap(x, sizeof e) || rd(x, e, sizeof e)) continue; copies_in(e, sizeof e, x, k, o, w, p); }
+    }
+    return 0;
+}
+static float g_cpw[3];
+static void cp_step(void) {
+    if (!g_cpend) return; if ((int)(now_ms() - g_cpend) > 0) { g_cpend = 0; return; } float p[4], q[4]; square(p, g_cpw); memcpy(q, g_cpw, 12); q[3] = p[3];
+    for (int i = g_lo; i < g_hi && i < g_ncp; i++) put_place(g_cp[i].at, g_cp[i].loc ? p : q);
+}
+static int cp_test(const char *c) { /* ms/dx/dy/dz/lo/hi */
+    int v[6]; if (sscanf(c, "%d/%d/%d/%d/%d/%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6 || v[0] < 1 || v[0] > 2000 || copies() || world(g_p.ped + 0x70, g_cpw)) return -1;
+    for (int i = 0; i < 3; i++) { if (v[i + 1] < -20 || v[i + 1] > 20) return -1; g_cpw[i] += (float)v[i + 1]; } g_lo = v[4]; g_hi = v[5]; g_cpend = (now_ms() + (unsigned)v[0]) | 1; cp_step(); return 0;
+}
+/* Teleport: held just above the target with no speed while the game loads the ground there, then let go and watched. Whoever sinks is
+ * put back and held longer, three times at most, then taken back to where it started. In a car the instance's place is what counts. */
+static struct { int phase, tries, home, noz, quiet; uint64_t ent; float dst[3], from[3]; unsigned t0, hold; } g_go;
+/* Noclip, in a car: the car stands level and without speed at a place that only the trainer moves, so walls do not matter. Forward with
+ * the gas or a key of the page, turning with the wheel, up, down and back with the keys, which count for a moment only (g_clip.key_t). */
+#define VT_GAS 0xA1DECE0ull /* component 0x10 of a car: +0x68 the gas, 0 to 1 */
+#define VT_WHEEL 0xA1DEC20ull /* component 0x0C: +0x148 angle of the front wheels, left is positive, about half a radian at most */
+static struct { int on; unsigned keys, t, key_t; uint64_t ent; float w[3], home[3], f[2], v; } g_clip;
+static float g_spot[3], g_last[3]; static int g_spotok, g_lastok, g_goes, g_goback;
+static int here(float *w) { uint64_t e, i = inst_of(&e); return i ? world(i + 0x80, w) : -1; }
+static int go_to(const float *w) {
+    if (g_go.phase == 1 || g_clip.on || !(w[0] > -9000.f && w[0] < 9000.f && w[1] > -9000.f && w[1] < 9000.f && w[2] > -50.f && w[2] < 1500.f)) return -1;
+    memset(&g_go, 0, sizeof g_go); if (!inst_of(&g_go.ent) || g_go.ent == g_p.ped || here(g_go.from)) return -1; /* on foot the game puts him back, what holds his place is not found yet */
+    memcpy(g_go.dst, w, 12); memcpy(g_last, g_go.from, 12); g_lastok = 1; g_go.t0 = now_ms(); g_go.phase = 1; g_goes++;
+    float d = (w[0] - g_last[0]) * (w[0] - g_last[0]) + (w[1] - g_last[1]) * (w[1] - g_last[1]); g_go.hold = d > 1.5e6f ? 7000 : d > 2.5e5f ? 4000 : 2500; return 0;
+}
+/* The player's own marker on the map: VA_MARK u32 icon number (0 none), +0x10 x, y, z in world metres; a second copy of x, y at VA_MARK2. */
+#define VA_MARK 0xDBF5D60ull
+#define VA_MARK2 0xAEEC344ull
+static int marker(float *w) {
+    uint32_t id; float q[2]; if (rd(g_base + VA_MARK, &id, 4) || !id || rd(g_base + VA_MARK + 0x10, w, 12) || rd(g_base + VA_MARK2, q, 8) || q[0] != w[0] || q[1] != w[1]) return -1;
+    return w[0] > -9000.f && w[0] < 9000.f && w[1] > -9000.f && w[1] < 9000.f && (w[0] != 0.f || w[1] != 0.f) ? 0 : -1;
+}
+static int go_mark(void) { /* with no height of its own: from above, higher each time the ground was not there */
+    float w[3]; int no; if (player() || marker(w)) return -1; no = !(w[2] > -50.f && w[2] < 1500.f) || w[2] == 0.f; if (no) w[2] = 40.f;
+    if (go_to(w)) return -1; g_go.noz = no; return 0;
+}
+static void go_step(void) {
+    uint64_t e, i, b; float w[3], m; const float zero[3] = {0, 0, 0}; unsigned t = now_ms();
+    if (!g_go.phase) return; if (!(i = inst_of(&e)) || e != g_go.ent) { if (t - g_go.t0 > 15000) g_go.phase = 0; return; }
+    if (g_go.phase == 1) {
+        if (t - g_go.t0 > g_go.hold) { g_go.phase = 2; g_go.t0 = t; return; }
+        memcpy(w, g_go.dst, 12); w[2] += e == g_p.ped ? 0.3f : 0.7f; square(g_tp.p, w); memcpy(g_tp.w, w, 12); g_tp.w[3] = g_tp.p[3];
+        if (e != g_p.ped && (b = body(e)) && !rd(b + 0x88, &m, 4) && (g_solv = solver(e, b, m))) { drive(0, zero); drive(0x10, zero); }
+        put_place(i + 0x80, g_tp.p); return;
+    }
+    if (world(i + 0x80, w)) return;
+    if (w[2] < (g_go.noz && !g_go.home ? -25.f : g_go.dst[2] - 8.f)) {
+        if (g_go.home) { g_go.phase = 0; return; }
+        if (++g_go.tries > 3) { memcpy(g_go.dst, g_go.from, 12); g_go.home = 1; g_goback++; } else if (g_go.noz) g_go.dst[2] += 90.f;
+        g_go.phase = 1; g_go.t0 = t; g_go.hold = 4000; return;
+    }
+    if (t - g_go.t0 > (g_go.quiet ? 15000u : 5000u)) g_go.phase = 0;
+}
+static uint64_t vcomp(uint64_t car, uint32_t kind, uint64_t vt, uint32_t min);
+static int clip_on(void) {
+    uint64_t i, e; float f[3], r; if (g_clip.on) return 0; if (g_go.phase == 1 || !(i = inst_of(&e)) || e == g_p.ped || rd(i + 0x60, f, 12)) return -1;
+    memset(&g_clip, 0, sizeof g_clip); if (world(i + 0x80, g_clip.w) || !((r = root(f[0] * f[0] + f[1] * f[1])) > 0.1f && r < 1.1f)) return -1;
+    memcpy(g_clip.home, g_clip.w, 12); g_clip.f[0] = f[0] / r; g_clip.f[1] = f[1] / r; g_clip.ent = e; g_clip.t = now_ms(); g_go.phase = 0; g_clip.w[2] += 0.5f; g_clip.on = 1; return 0;
+}
+static int clip_off(void) { /* let go, and watched for a while: whoever falls through the ground is brought back, as after a teleport */
+    if (!g_clip.on) return 0; g_clip.on = 0; memset(&g_go, 0, sizeof g_go); g_go.ent = g_clip.ent; memcpy(g_go.dst, g_clip.w, 12); memcpy(g_go.from, g_clip.home, 12);
+    memcpy(g_last, g_clip.home, 12); g_lastok = 1; g_go.noz = g_go.quiet = 1; g_go.phase = 2; g_go.t0 = now_ms(); return 0;
+}
+static void clip_move(float dt, unsigned k, float gas, float wheel) { /* the place and direction after dt seconds */
+    float go = (k & 1 || gas > 0.15f ? 1.f : 0.f) - (k & 2 ? 1.f : 0.f), turn = (k & 4 ? 1.f : 0.f) - (k & 8 ? 1.f : 0.f), r, *f = g_clip.f, *w = g_clip.w;
+    if (wheel > 0.05f || wheel < -0.05f) turn += wheel * 2.f; if (turn > 1.f) turn = 1.f; if (turn < -1.f) turn = -1.f;
+    turn *= 1.5f * dt; float a = f[0] - turn * f[1], b = f[1] + turn * f[0]; r = root(a * a + b * b); f[0] = a / r; f[1] = b / r;
+    g_clip.v = go == 0.f ? 0.f : g_clip.v < 10.f ? 10.f : g_clip.v + 30.f * dt; if (g_clip.v > 80.f) g_clip.v = 80.f;
+    w[0] += f[0] * go * g_clip.v * dt; w[1] += f[1] * go * g_clip.v * dt; w[2] += ((k & 16 ? 15.f : 0.f) - (k & 32 ? 15.f : 0.f)) * dt;
+    for (int i = 0; i < 2; i++) { if (w[i] > 8900.f) w[i] = 8900.f; if (w[i] < -8900.f) w[i] = -8900.f; } if (w[2] > 1400.f) w[2] = 1400.f; if (w[2] < -30.f) w[2] = -30.f;
+}
+static void clip_step(void) {
+    uint64_t i, e, b, c; float m, gas = 0.f, wheel = 0.f, p[4]; const float zero[3] = {0, 0, 0}, up[3] = {0, 0, 1}; unsigned t = now_ms(), d = t - g_clip.t;
+    if (!g_clip.on || d < 4) return; if (!(i = inst_of(&e))) return; if (e != g_clip.ent) { g_clip.on = 0; return; } /* got out, or into another car */
+    if ((c = vcomp(e, 0x10, VT_GAS, 0x6C)) && !rd(c + 0x68, &m, 4) && m >= 0.f && m <= 1.f) gas = m;
+    if ((c = vcomp(e, 0x0C, VT_WHEEL, 0x14C)) && !rd(c + 0x148, &m, 4) && m > -1.f && m < 1.f) wheel = m;
+    g_clip.t = t; clip_move((float)(d > 100 ? 100 : d) / 1000.f, t - g_clip.key_t < 450 ? g_clip.keys : 0, gas, wheel);
+    const float right[3] = {g_clip.f[1], -g_clip.f[0], 0}, fwd[3] = {g_clip.f[0], g_clip.f[1], 0};
+    if ((b = body(e)) && !rd(b + 0x88, &m, 4) && (g_solv = solver(e, b, m))) { drive(0, zero); drive(0x10, zero); }
+    put3(i + 0x50, right); put3(i + 0x60, fwd); put3(i + 0x70, up); square(p, g_clip.w); put_place(i + 0x80, p);
+}
+static uint64_t still_car(void) { /* a car nobody sits in the driver's way of: live body, standing, rest counter full, 8 to 90 m away */
+    uint64_t rows, pools, h[2], q[2], mine = 0, best = 0; float bd = 900.f * 900.f; uint16_t x;
+    if (player() || rd(g_base + VA_ROWS, &rows, 8) || rd(g_base + VA_POOLS, &pools, 8) || rd(pools + 16 * 0x32, h, 16)) return 0;
+    rd(g_base + CAR_PTR, &mine, 8);
+    for (uint32_t i = 0; i < VEHS; i++) {
+        uint64_t b, g, car; float d[0x170 / 4], r; uint32_t c;
+        if (rd(rows + ((uint64_t)i * VA_KINDS + 0x32) * 2, &x, 2) || x == 0xFFFF || rd(h[0] + (uint64_t)x * (uint32_t)h[1], q, 16)) continue;
+        car = q[1] & ~15ull; if (car == mine || !(b = body(car)) || rd(b + 0x80, d, sizeof d) || dot(d + 0x40, d + 0x40) > 0.01f || !(g = solver(car, b, d[2])) || rd(g + 0x10, &c, 4) || c < 900) continue;
+        r = dist2(car, g_p.ped); if (r > 64.f && r < bd) { bd = r; best = car; }
+    }
+    return best;
+}
+static uint64_t vcomp(uint64_t car, uint32_t kind, uint64_t vt, uint32_t min);
+/* TRIAL: which of the five flags that every car has in its look record (component 0x09, +0x18, 64 bits) lets
+ * the body be dented? One is cleared at a time on the car being driven and put back by look/0, by quit and when the car changes. */
+#define VT_LOOK 0xA26C658ull
+static const uint8_t LOOK[6] = {0, 40, 38, 17, 6, 4};
+static uint64_t g_lookrec, g_lookcar; static int g_look;
+static uint64_t vcomp(uint64_t car, uint32_t kind, uint64_t vt, uint32_t min) {
+    uint32_t n, k, cap; uint64_t rows, pools, h[2], q[2], c; uint16_t x;
+    if (veh_index(car, &n) || rd(g_base + VA_COUNT, &k, 4) || rd(g_base + VA_CAP, &cap, 4) || k != VA_KINDS || cap != VEHS) return 0;
+    if (rd(g_base + VA_ROWS, &rows, 8) || rd(g_base + VA_POOLS, &pools, 8) || rd(rows + ((uint64_t)n * k + kind) * 2, &x, 2) || x == 0xFFFF || rd(pools + 16 * kind, h, 16)) return 0;
+    c = h[0] + (uint64_t)x * (uint32_t)h[1];
+    return (uint32_t)h[1] < min || !heap(c, min) || rd(c, q, 16) || q[0] != g_base + vt || (q[1] & ~15ull) != car ? 0 : c;
+}
+static int look_bit(int n, int set) { uint8_t b = LOOK[n]; return bit(g_lookrec + 0x18 + b / 8, (uint8_t)(1u << (b % 8)), set); }
+static void look_off(void) {
+    if (g_look && g_lookrec && vcomp(g_lookcar, 9, VT_LOOK, 0x140) == g_lookrec) look_bit(g_look, 1);
+    g_look = 0; g_lookrec = g_lookcar = 0;
+}
+static int look(int n) {
+    uint64_t car = 0; look_off(); if (!n) return 0;
+    if (n > 5 || player() || rd(g_base + CAR_PTR, &car, 8) || !(g_lookrec = vcomp(car, 9, VT_LOOK, 0x140))) return -1;
+    g_lookcar = car; g_look = n; return look_bit(n, 0);
+}
+/* Criminal Profile ("temperament" inside the game): one score per character from -100 to +10 and a state, 3 = Irredeemable.
+ * Manager at VA_TEMPER: +0x140 limits, +0x148 u32 groups, +0x150 the groups; a group is 16 control bytes and 16 slots of 0x170
+ * (key, +0x14 character, +0x14C score, +0x150 state). Layout from ACDevkit/Kerosene research/temperament (MIT, lixiangwuxian and
+ * Gamen0ut), found again on 01.003.001. Professional is above -11. */
+#define VA_TEMPER 0xC282B30ull
+#define VT_TEMPER 0xA270FC8ull
+#define TP_SLOT 0x170u
+static const uint32_t TP_KEY[2] = {0x257E5BACu, 0x2FE5AF54u}, TP_CHAR[2] = {0x072B3FF4u, 0xD058819Fu}; /* Jason, Lucia */
+static int on_profile; static float g_score[2] = {999.f, 999.f}; static int32_t g_tstate[2] = {-1, -1}; static unsigned g_profiles;
+static uint64_t temper(int who) {
+    uint64_t m, v[2], c, g; uint32_t n; float lim[2]; uint8_t h[16]; uint32_t k[6];
+    if (rd(g_base + VA_TEMPER, &m, 8) || !heap(m, 0x158) || rd(m, v, 8) || v[0] != g_base + VT_TEMPER) return 0;
+    if (rd(m + 0x140, &c, 8) || !heap(c, 0x28) || rd(c + 0x20, lim, 8) || lim[0] != -100.f || lim[1] != 10.f) return 0;
+    if (rd(m + 0x148, &n, 4) || !n || n > 64 || rd(m + 0x150, &g, 8) || !heap(g, (uint64_t)n * (16 + 16 * TP_SLOT))) return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t b = g + (uint64_t)i * (16 + 16 * TP_SLOT); if (rd(b, h, 16)) return 0;
+        for (unsigned j = 0; j < 16; j++) {
+            uint64_t s = b + 16 + (uint64_t)j * TP_SLOT;
+            if ((h[j] & 0x80) || rd(s, k, sizeof k) || k[0] != TP_KEY[who] || k[5] != TP_CHAR[who]) continue;
+            return s;
+        }
+    }
+    return 0;
+}
+static int profile(int want) {
+    int r = 0, seen = 0;
+    if (player()) return -1;
+    for (int i = 0; i < 2; i++) {
+        uint64_t s = temper(i); float v; int32_t st; const float top = 10.f; const int32_t none = 0;
+        g_score[i] = 999.f; g_tstate[i] = -1;
+        if (!s || rd(s + 0x14C, &v, 4) || rd(s + 0x150, &st, 4) || !(v >= -100.f && v <= 10.f) || st < 0 || st > 3) continue;
+        seen++;
+        if (want && st) { if (wr(s + 0x150, &none, 4)) r = -1; else { st = 0; g_profiles++; } }
+        if (want && v < top) { if (wr(s + 0x14C, &top, 4)) r = -1; else { v = top; g_profiles++; } }
+        g_score[i] = v; g_tstate[i] = st;
+    }
+    return seen ? r : -1;
+}
+/* Six stars ("until you die"): while they last the game sets points and stars back within two seconds. Fields of component 0x4A
+ * that were 0 (flags 0x400) before the sixth star and held 3, 6, 6 and 0xC08 with it; they are put back to what they were. */
+static int six(void) {
+    static const struct { uint16_t off; uint32_t v[2]; } F[] = {{0xC7D0, {0, 0}}, {0xC7D8, {0, 0x400}}, {0x5F00, {0, 0}}, {WANTED, {0, 0}}};
+    uint32_t w[2], q[2]; int r = 0; const uint32_t none = 0;
+    if (player() || !g_p.wanted || rd(g_p.wanted + WANTED, w, 8) || w[1] > 6 || rd(g_p.wanted + 0xC7D0, q, 8) || q[1] > 6) return -1;
+    if (!w[1] && !q[1]) return 0;
+    if (wr(g_p.wanted + 0x5F54, &none, 4) < 0) r = -1;
+    for (unsigned i = 0; i < sizeof F / sizeof *F; i++) if (wr(g_p.wanted + F[i].off, F[i].v, 8) < 0) r = -1;
+    return r;
+}
+/* One star more or less: points and stars together, the points being the least that star needs (Kerosene research/wanted). */
+static int star(int d) {
+    static const uint32_t PT[6] = {0, 1, 400, 1000, 5000, 9500}; uint32_t w[2];
+    if (player() || !g_p.wanted || rd(g_p.wanted + WANTED, w, 8) || w[1] > 6) return -1;
+    int n = (int)w[1] + d; if (n < 0 || n > 5) return -1;
+    w[0] = PT[n]; w[1] = (uint32_t)n; return wr(g_p.wanted + WANTED, w, 8);
+}
+/* The game's clock: VA_CLOCK = week day, day, month (from 0), year, hour, minute, second, ms; VA_MSMIN = ms for a game minute,
+ * 5000 as shipped, with the speed factor (1.0f) right before it. These two are the only places outside the heap that are written. */
+#define VA_CLOCK 0xDC08A20ull
+#define VA_MSMIN 0xAF0C4C0ull
+#define STOPPED 2000000000u
+static int on_freeze; static int32_t g_clock[8];
+#define VA_TCNOW 0xD6B7E24ull /* the picture effect a script has put on: its number in the list, -1 for none; +4 its strength */
+#define VA_TCLIST 0xD6B2BC0ull /* the picture effects: pointers, how many */
+#define VA_TCVALS 0xD6B4FE0ull /* the 1411 picture settings as they are now */
+#define VA_SEASON 0xD6B2B08ull /* season the weather is chosen by, 0 to 3; the story keeps it at one. -8: how many seasons there are (4) */
+static int clock_ok(void) {
+    int32_t c[8]; if (!g_base || rd(g_base + VA_CLOCK, c, sizeof c)) return 0;
+    if (c[0] < 0 || c[0] > 6 || c[1] < 1 || c[1] > 31 || c[2] < 0 || c[2] > 11 || c[3] < 1970 || c[3] > 2499 || c[4] < 0 || c[4] > 23 || c[5] < 0 || c[5] > 59 || c[6] < 0 || c[6] > 59 || c[7] < 0 || c[7] > 999) return 0;
+    memcpy(g_clock, c, sizeof c); return 1;
+}
+static int wr_clock(uint64_t va, const void *v, size_t n) {
+    uint8_t line[64], back[8]; uint64_t a = g_base + va;
+    if (n > 8 || !((va >= VA_CLOCK + 16 && va + n <= VA_CLOCK + 32) || ((va == VA_MSMIN || va == VA_SEASON || va == VA_TCNOW || va == VA_TCNOW + 4) && n == 4)) || player() || !same_player() || !clock_ok()) return -1;
+    for (int i = 0; i < 4; i++) {
+        if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
+        if ((g_rc = ptwalk_write_checked((uint32_t)g_pid, a, v, n, line)) != 9) break;
+    }
+    if (g_rc) { g_fail++; return -1; }
+    g_writes++; return rd(a, back, n) || memcmp(back, v, n) ? 1 : 0;
+}
+static int set_hour(int h) {
+    const int32_t hm[2] = {h, 0}, sm[2] = {0, 0}; if (h < 0 || h > 23) return -1;
+    int r = wr_clock(VA_CLOCK + 16, hm, 8); return r < 0 || wr_clock(VA_CLOCK + 24, sm, 8) < 0 ? -1 : 0;
+}
+static int freeze(int on) {
+    uint32_t v, sp, want = on ? STOPPED : 5000u;
+    if (!g_base || rd(g_base + VA_MSMIN, &v, 4) || rd(g_base + VA_MSMIN - 4, &sp, 4) || sp != 0x3F800000u || !(v == STOPPED || (v >= 100 && v <= 3600000))) return -1;
+    if (on ? v == want : v != STOPPED) return 0;
+    return wr_clock(VA_MSMIN, &want, 4);
+}
+/* Weather that changes: the season follows the month of the game's calendar. What the story had there is kept for switching off. */
+static int on_season, g_season = -1, g_season0 = -1, g_season1 = -1; /* now, the story's, the one written here */
+static int season(int on) {
+    uint32_t v; uint16_t n; int want; if (!g_base || !clock_ok() || rd(g_base + VA_SEASON, &v, 4) || rd(g_base + VA_SEASON - 8, &n, 2) || n != 4 || v > 3) return -1;
+    g_season = (int)v; want = on ? (g_clock[2] + 1) % 12 / 3 : g_season1 == (int)v ? g_season0 : -1;
+    if (want < 0 || want == (int)v) return 0; if (on && (int)v != g_season1) g_season0 = (int)v;
+    uint32_t w = (uint32_t)want; int r = wr_clock(VA_SEASON, &w, 4); if (!r) g_season = g_season1 = want; return r;
+}
+/* Picture: no dark corners, no blur of the distance, no lens flares. The game can lay one of its 4592 effects over the picture (a list of
+ * setting number, value, 0); one that nothing uses is refilled with the settings wanted here and put on, as a script would do it. An effect
+ * the game itself puts on is left alone. Effect: +0x00 how many settings, +0x04 room, +0x08 the settings, 12 bytes each. */
+enum { P_VIG = 1, P_DOF = 2, P_FLARE = 4 };
+static const struct { int bit; uint32_t id; float v; } PIC[] = {{P_VIG, 746, 0.f}, {P_VIG, 747, 0.001f}, {P_VIG, 748, 0.001f}, {P_DOF, 672, 1000.f}, {P_DOF, 673, 1.f}, {P_FLARE, 833, 0.f}};
+static const uint32_t PIC_OLD[6] = {653, 705, 706, 704, 746, 799}; /* the settings of the effect that is refilled */
+static int on_pic, g_pic, g_picn = -1; static uint64_t g_pico, g_picl; static uint8_t g_pic0[72];
+static float pic_now(uint32_t id) { float v = -1.f; return g_base && !rd(g_base + VA_TCVALS + id * 4ull, &v, 4) ? v : -1.f; }
+static int pic_find(void) {
+    static uint64_t l[8192]; uint64_t a, o[2]; uint16_t n; uint32_t e[18]; g_picn = -1;
+    if (!g_base || rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
+    for (int i = 0; i < n; i++) {
+        if (!heap(l[i], 0x60) || rd(l[i], o, 16) || (uint32_t)o[0] != 6 || (o[0] >> 32) != 6 || !heap(o[1], 72) || rd(o[1], e, 72)) continue;
+        int k = 0; while (k < 6 && e[k * 3] == PIC_OLD[k]) k++;
+        if (k == 6) { g_picn = i; g_pico = l[i]; g_picl = o[1]; memcpy(g_pic0, e, 72); return 0; }
+    }
+    return -1;
+}
+static int pic_set(int want) { /* which of the three are wanted; 0 takes the effect off and gives it its own settings back */
+    static uint64_t base; int32_t now; const int32_t none = -1; const float one = 1.f; uint8_t w[72]; uint32_t n = 0; int r = 0;
+    if (player() || !clock_ok()) return -1; if (base != g_base) { base = g_base; g_picn = -1; g_pic = 0; }
+    if (want == g_pic && !want) return 0; if (g_picn < 0 && pic_find()) return -1;
+    if (rd(g_base + VA_TCNOW, &now, 4) || now < -1 || now > 8192) return -1;
+    if (want == g_pic) { if (now == -1) { r = wr_clock(VA_TCNOW + 4, &one, 4); r |= wr_clock(VA_TCNOW, &g_picn, 4); } return r ? -1 : 0; }
+    if (now == g_picn && wr_clock(VA_TCNOW, &none, 4)) return -1; if (now == g_picn) usleep(60000);
+    memcpy(w, g_pic0, 72); if (want) { memset(w, 0, 72); for (size_t i = 0; i < sizeof PIC / sizeof PIC[0]; i++) if (want & PIC[i].bit) { memcpy(w + n * 12, &PIC[i].id, 4); memcpy(w + n * 12 + 4, &PIC[i].v, 4); n++; } }
+    else n = 6;
+    for (int i = 0; i < 72; i += 8) r |= wr(g_picl + (unsigned)i, w + i, 8); r |= wr(g_pico, &n, 4); if (r) return -1;
+    g_pic = want; if (want && (now == -1 || now == g_picn)) { r = wr_clock(VA_TCNOW + 4, &one, 4); r |= wr_clock(VA_TCNOW, &g_picn, 4); }
+    return r ? -1 : 0;
+}
+static int pic_sw(int bit, int on) { int w = on ? on_pic | bit : on_pic & ~bit, r = pic_set(w); if (!r) on_pic = w; return r; }
+/* The pursuit that outlives the stars ("heat"): records in the heap, no fixed way to them, so the heap is read through once, a part
+ * a tick. +0x00 a count and 1, +0xC0 two counts, +0xD0 the level (six known hashes, 0 = over), +0xD4 always HEAT_NEXT. Setting the
+ * level to 0 ends it: ACDevkit/Kerosene research/heat (MIT). */
+#define HEAT_NEXT 0x6B1418B5u
+#define VT_ITEM 0xA2EF990ull
+#define WAL_MAX 20000
+/* The pocket money is an inventory item of 0x48 bytes: +0x08 the items in it, +0x10 u16 how many, +0x18 s64 amount, +0x20 1 << 63,
+ * +0x28 its own id, +0x30 the item it is in, +0x40 its kind. Each character has their own: character (kind = the high half of
+ * inventory +0x08) > BAG > BOX > money. With no money the item does not exist; the game makes it when some is earned. */
+#define IT_BAG 0xC83AE766u
+#define IT_BOX 0x58DD14DAu
+#define PART (1u << 20)
+static const uint32_t HEAT[6] = {0xDCE6E966u, 0xB846A9F9u, 0x79899614u, 0x622EEB4Eu, 0x5D81EFFBu, 0x9326A70Cu};
+static const uint64_t SPAN[4][2] = {{0x1030000000ull, 0x1048000000ull}, {0x1170000000ull, 0x1190000000ull}, {0x1000000000ull, 0x1030000000ull}, {0x1048000000ull, 0x1170000000ull}};
+static int g_scan = -1, g_scan_heat, g_heat, on_money, g_fill; static uint64_t g_scan_at, g_wal, g_walid; static int64_t g_keep = -1; static unsigned g_walfix;
+static uint64_t g_box, g_walped; static int g_empty;
+static int item(uint64_t a, uint64_t *q) { return !heap(a, 0x48) || rd(a, q, 0x48) || q[4] != 1ull << 63 ? -1 : 0; }
+static uint64_t item_in(const uint64_t *q, uint32_t kind) { /* the item of that kind in q; kind 0: the first one */
+    uint64_t c[64], x[9]; uint32_t n = (uint32_t)q[2] & 0xFFFF; if (!n || n > 64 || !heap(q[1], 8ull * n) || rd(q[1], c, 8ull * n)) return 0;
+    for (uint32_t i = 0; i < n; i++) if (!item(c[i], x) && (!kind || (uint32_t)x[8] == kind)) return c[i];
+    return 0;
+}
+static uint64_t box_of(void) { /* the money box of the character being played */
+    uint64_t c, inv, v, s[16], q[9]; uint32_t key;
+    if (!(c = component(g_p.ped, g_p.id, K_INV, VT_INVC, 0x20)) || rd(c + 0x18, &inv, 8) || !heap(inv, 0x450) || rd(inv, &v, 8) || v != g_base + VT_INV || rd(inv + 0xC, &key, 4) || !key || rd(inv + 0x80, s, sizeof s)) return 0;
+    for (int i = 0; i < 16; i++) {
+        uint64_t a = s[i]; if (!heap(a, 0x48)) continue;
+        for (int k = 0; k < 6 && !item(a, q); k++, a = q[6]) if ((uint32_t)q[8] == key) {
+            uint64_t b = item_in(q, IT_BAG), x; return b && !item(b, q) && (x = item_in(q, IT_BOX)) ? x : 0;
+        }
+    }
+    return 0;
+}
+/* 0 and the amount, or -1; g_empty = the box is there with nothing in it */
+static int wallet(int64_t *n) {
+    static unsigned last; uint64_t q[9]; unsigned t = now_ms();
+    if (g_walped != g_p.ped) { g_wal = 0; g_keep = -1; last = 0; g_empty = 0; g_walped = g_p.ped; }
+    if (g_wal && (item(g_wal, q) || q[0] != g_base + VT_ITEM || q[6] != g_box || q[3] > 2000000000ull)) { g_wal = 0; last = 0; }
+    if (!g_wal) {
+        if (last && t - last < 500) return -1; last = t ? t : 1; g_empty = 0;
+        if (!(g_box = box_of()) || item(g_box, q)) return -1;
+        if (!((uint32_t)q[2] & 0xFFFF)) { g_empty = 1; return -1; }
+        if (!(g_wal = item_in(q, 0)) || item(g_wal, q) || q[0] != g_base + VT_ITEM || q[6] != g_box || q[3] > 2000000000ull) { g_wal = 0; return -1; }
+    }
+    if (q[5] != g_walid) { g_walid = q[5]; g_keep = -1; }
+    *n = (int64_t)q[3]; return 0;
+}
+static void heat_one(uint64_t r) {
+    uint32_t c[2], t[8]; const uint32_t none = 0; /* +0xE4 a small number, +0xE8 when it ends (game clock, ms); the two counts need not be the same (10/1 in a level 6 one) */
+    if (rd(r + 0xC0, c, 8) || rd(r + 0xD0, t, sizeof t) || c[0] > 255 || c[1] > 255 || t[1] != HEAT_NEXT || t[5] < 1 || t[5] > 6 || t[6] < 1000 || t[6] > 0x7F000000u) return;
+    for (int i = 0; i < 6; i++) if (t[0] == HEAT[i]) { if (wr(r + 0xD0, &none, 4) >= 0) g_heat++; return; }
+}
+static void scan_start(int heat) { g_scan = 0; g_scan_at = SPAN[0][0]; g_scan_heat = heat; if (heat) g_heat = 0; }
+static void scan_step(void) {
+    static uint64_t buf[PART / 8]; unsigned t0 = now_ms();
+    if (g_scan < 0 || player()) return;
+    while (g_scan < 4 && now_ms() - t0 < 60) {
+        uint64_t a = g_scan_at; g_scan_at += PART; if (g_scan_at >= SPAN[g_scan][1] && ++g_scan < 4) g_scan_at = SPAN[g_scan][0];
+        if (!heap(a, PART) || rd(a, buf, PART)) continue;
+        for (unsigned i = 0; i < PART / 8; i++) {
+            if (g_scan_heat && (uint32_t)(buf[i] >> 32) == HEAT_NEXT && (uint32_t)buf[i]) heat_one(a + 8ull * i - 0xD0);
+        }
+    }
+    if (g_scan >= 4) g_scan = -1;
+}
+static int g_watch; static unsigned g_watch_at; /* the game can set the pursuit up again after it is ended: two more passes, 20 s apart */
+#define VA_MODELS 0xE674758ull /* +0 models, +8 u32 step, +0x20 bitmap of the numbers in use */
+#define VT_MODEL 0xA314718ull
+static uint64_t model_of(uint32_t num) {
+    uint64_t v[5], o, vt; uint8_t bit; uint32_t i = num & 0x3FFFFF;
+    if (i == 0x3FFFFF || rd(g_base + VA_MODELS, v, sizeof v) || (uint32_t)v[1] != 8 || rd(v[4] + i / 8, &bit, 1) || !(bit >> (i & 7) & 1)) return 0;
+    return rd(v[0] + 8ull * i, &o, 8) || !heap(o, 0x70) || rd(o, &vt, 8) || vt != g_base + VT_MODEL ? 0 : o;
+}
+/* Mandy's looks on Lucia. What a character wears, face and hair included, is a list of parts {part, library}. The game builds every
+ * outfit in a "set" (VA_SETS: u32 how many, then 0x80 bytes each: +0x10 name, +0x48 u32 room, +0x4C u32 how many parts, +0x50 the
+ * list, +0x7A in use): first the parts of BASE, Lucia without clothes, then the clothes. So BASE is what is changed; the game takes it
+ * the next time Lucia changes clothes. MANDY is what the game itself put on a Mandy, less the two parts whose places are clothes on
+ * Lucia; both have the same skeleton. Lucia's own list is kept in a file, so that it can be put back. */
+#define VA_SETS 0xB061E1Cull
+#define BASE 0x8B4B1299u
+#define VT_WORN 0xA0A61A0ull
+#define ID_LUCIA 0xDEA71BFAu
+#define NM 37
+#define FIT_FILE "/data/gta6-trainer-lucia-base.bin"
+static const uint32_t MANDY[NM][2] = {{0xDA41B1AE, 0x44E21C90}, {0x9342C964, 0x44E21C90}, {0xADB206B7, 0x44E21C90}, {0x9A20772D, 0x44E21C90}, {0x806B7D17, 0x44E21C90}, {0x2D338191, 0x44E21C90}, {0xBDEE046E, 0x44E21C90}, {0xA28DF068, 0x44E21C90}, {0x14E0819E, 0x44E21C90}, {0xE50B1137, 0x44E21C90}, {0xE2CF81E3, 0x44E21C90}, {0x78DBDD55, 0x44E21C90}, {0x1959E557, 0x44E21C90}, {0xA58D2940, 0x44E21C90}, {0xE98904DF, 0x44E21C90}, {0x75D96B01, 0x44E21C90}, {0xCA9A0CEF, 0x44E21C90}, {0xBA26C63B, 0x44E21C90}, {0xE180D739, 0x44E21C90}, {0x03FF7512, 0x44E21C90}, {0x53F9A174, 0x44E21C90}, {0xF7B47268, 0x0CA9532A}, {0xBCB9EEF9, 0x44E21C90}, {0x4C8626CC, 0x44E21C90}, {0x9A933FC0, 0x44E21C90}, {0x4F8B73EB, 0x44E21C90}, {0x00F906AE, 0x44E21C90}, {0xEC487E52, 0x44E21C90}, {0x7733F39E, 0x44E21C90}, {0x8EE41E40, 0x44E21C90}, {0x0A2D00A2, 0x44E21C90}, {0x72C83830, 0x44E21C90}, {0xF2399373, 0x44E21C90}, {0x4EDE6DA6, 0x44E21C90}, {0x5821A41A, 0x44E21C90}, {0xB88E9961, 0x44E21C90}, {0x5D788B10, 0x44E21C90}};
+static const uint32_t LUCIA[35][2] = {{0xADB206B7, 0x44E21C90}, {0x9B098D4E, 0x44E21C90}, {0x144E6EE3, 0x44E21C90}, {0x9A20772D, 0x44E21C90}, {0x343C3D48, 0x44E21C90}, {0x07D27AF3, 0x44E21C90}, {0x492EEE75, 0x44E21C90}, {0x9DF06B83, 0x44E21C90}, {0xC4A50FF5, 0x44E21C90}, {0x1058A252, 0x44E21C90}, {0x5BA5864B, 0x44E21C90}, {0x49400CA6, 0x44E21C90}, {0x446B58A5, 0x44E21C90}, {0x70DAE552, 0x44E21C90}, {0x57A44E85, 0x44E21C90}, {0x6B138F66, 0x44E21C90}, {0x568C336A, 0x44E21C90}, {0x311DCEE0, 0x44E21C90}, {0x20B0FCC8, 0x44E21C90}, {0x117D2B10, 0x44E21C90}, {0x09EE558B, 0x44E21C90}, {0x3556A951, 0x44E21C90}, {0xC59B1098, 0x44E21C90}, {0x8FFBF352, 0x44E21C90}, {0x89A8D826, 0x44E21C90}, {0x0E566BDA, 0x44E21C90}, {0x2E50B2E8, 0x44E21C90}, {0x776B20B8, 0x44E21C90}, {0x5305781B, 0x44E21C90}, {0x72C83830, 0x44E21C90}, {0x9920AD2A, 0x44E21C90}, {0xF83FDFCF, 0x44E21C90}, {0xEF7BC63E, 0x44E21C90}, {0xDD88DE40, 0x44E21C90}, {0x9D40F390, 0x44E21C90}}; /* her own BASE of 2026-12-26, for when the file is not usable */
+static int g_mandy = -1, g_mix; /* g_mix: parts in BASE that are only Mandy's. The game saves the list, so a loaded game can come with some of them. */
+typedef struct { uint32_t magic, n, part[64][2]; } Fit;
+static int is_lucia(const Char *w) {
+    uint64_t c, inv; uint32_t k; return w->ped && (c = component(w->ped, w->id, K_INV, VT_INVC, 0x20)) && !rd(c + 0x18, &inv, 8) && heap(inv, 0x450) && !rd(inv + 0xC, &k, 4) && k == ID_LUCIA;
+}
+static int g_worn, g_head; /* how many of the parts on Lucia now are Mandy's; how many of her two head parts */
+static uint32_t g_parts; /* how many parts the last one looked at wears, of any kind */
+static int dress(uint64_t ped, uint32_t id, int *head) {
+    uint64_t c, g[19], it; uint32_t n, w[2]; int m = 0; *head = 0; g_parts = 0;
+    if (!(c = component(ped, id, 7, VT_WORN, 0x200)) || rd(c + 0x160, &n, 4) || n < 1 || n > 57 || rd(c + 0x168, g, 8 * ((n + 2) / 3))) return 0;
+    g_parts = n;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!heap(g[i / 3], 0x80) || rd(g[i / 3] + 8 + 40 * (i % 3), &it, 8) || !heap(it, 0x20) || rd(it, w, 8)) continue;
+        for (int k = 0; k < NM; k++) if (w[0] == MANDY[k][0] && w[1] == MANDY[k][1]) { m++; break; }
+        *head += w[0] == 0xDA41B1AEu || w[0] == 0x9342C964u;
+    }
+    return m;
+}
+static int g_seen; /* Lucia is there and dressed, as whoever */
+static void worn(void) {
+    const Char *l = is_lucia(&g_p) ? &g_p : 0; g_worn = g_head = 0; g_seen = 0;
+    if (!l) { other(); if (same_other() && is_lucia(&g_q)) l = &g_q; }
+    if (l) { g_worn = dress(l->ped, l->id, &g_head); g_seen = (int)g_parts; }
+}
+static int set_count(uint64_t a, uint32_t v) { /* how many parts a set has; the sets are not in the heap, so wr() does not write there */
+    uint8_t line[64]; uint32_t back; uint64_t o = a - g_base - (VA_SETS + 4); if (o >= 0x80 * 192 || o % 0x80 != 0x4C || v > 64 || player() || !same_player()) return -1;
+    for (int i = 0; i < 4; i++) {
+        if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
+        if ((g_rc = ptwalk_write_checked((uint32_t)g_pid, a, &v, 4, line)) != 9) break;
+    }
+    if (g_rc) { g_fail++; return -1; }
+    g_writes++; return rd(a, &back, 4) || back != v ? -1 : 0;
+}
+static int only_mandy(const uint32_t (*l)[2], uint32_t n) {
+    int m = 0; for (uint32_t i = 0; i < n; i++) { int a = 0, b = 0; for (int k = 0; k < NM; k++) a |= !memcmp(l[i], MANDY[k], 8); for (int k = 0; k < 35; k++) b |= !memcmp(l[i], LUCIA[k], 8); m += a && !b; }
+    return m;
+}
+static int fit_read(Fit *o) { /* Lucia's own list from the file; a list with Mandy in it does not count */
+    int fd = open(FIT_FILE, O_RDONLY); if (fd < 0) return -1; ssize_t z = read(fd, o, sizeof *o); close(fd);
+    return z != sizeof *o || o->magic != 0x5449464Cu || o->n < 20 || o->n > 64 || only_mandy(o->part, o->n) ? -1 : 0;
+}
+static int mandy(int want) { /* 1 on, 0 off (also takes out what a save brought back), -1 only look */
+    static uint8_t t[4 + 0x80 * 192]; uint64_t r = 0, list = 0; uint32_t c[2] = {0, 0}, n; Fit f, o; int on, fd; g_mandy = -1; g_mix = 0;
+    if (player() || rd(g_base + VA_SETS, t, sizeof t)) return -1;
+    worn(); memcpy(&n, t, 4); if (n != 192) return -1;
+    for (uint32_t i = 0; i < n; i++) { const uint8_t *q = t + 4 + 0x80 * i; uint32_t h; memcpy(&h, q + 0x10, 4); if (h == BASE && q[0x7A] == 1) { if (r) return -1; r = g_base + VA_SETS + 4 + 0x80ull * i; memcpy(c, q + 0x48, 8); memcpy(&list, q + 0x50, 8); } }
+    if (!r || c[0] < NM || c[0] > 64 || c[1] < 20 || c[1] > c[0] || !heap(list, 8ull * c[0]) || rd(list, f.part, 8 * c[0])) return -1;
+    g_mix = only_mandy(f.part, c[1]); on = g_mix > 28; g_mandy = on; if (want < 0 || (want ? on : !g_mix)) return 0;
+    memset(&o, 0, sizeof o);
+    if (want) {
+        if (!g_mix) { /* only a clean list may replace the file */
+            f.magic = 0x5449464Cu; f.n = c[1]; for (uint32_t i = c[0]; i < 64; i++) f.part[i][0] = f.part[i][1] = 0;
+            if ((fd = open(FIT_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return -1; ssize_t z = write(fd, &f, sizeof f); close(fd);
+            if (z != sizeof f || fit_read(&o) || memcmp(&f, &o, sizeof f)) return -1;
+        }
+        memcpy(o.part, MANDY, sizeof MANDY); o.n = NM;
+    } else if (fit_read(&o) || o.n > c[0]) { memcpy(o.part, LUCIA, sizeof LUCIA); o.n = 35; }
+    int bad = 0; for (uint32_t i = 0; i < o.n && !bad; i++) bad = wr(list + 8ull * i, o.part[i], 8) < 0;
+    if (!bad && o.n != c[1]) bad = set_count(r + 0x4C, o.n);
+    if (bad) { for (uint32_t i = 0; i < c[1]; i++) wr(list + 8ull * i, f.part[i], 8); set_count(r + 0x4C, c[1]); return -1; }
+    g_mandy = want; g_mix = only_mandy(o.part, o.n); return 0;
+}
+/* Mandy's face. The game leaves out a part that is not in its catalogue of parts, and Mandy's two head parts are only there while
+ * somebody near is dressed as her. So while Lucia has Mandy's body without the head, the kinds of women walking about that the game has
+ * not loaded yet get Mandy's looks key (model +0x68 and +0x21C, the file it means is in VA_KIT: entries of 12 bytes {key, file, next}).
+ * The next change of clothes then takes the head too, and every kind gets its own key back. */
+#define VA_KIT 0xE47CD68ull /* +0 the entries; how many: -0x28 */
+#define KEY_MANDY 0xD7C0CDFFu
+#define WALK0 2600u
+#define WALK1 2900u
+typedef struct { uint32_t num, key; } Walker;
+static Walker g_walk[200]; static int g_nwalk, g_walkpid, g_call, g_ready, on_mandy; static uint32_t g_walknum = WALK0;
+static int look_key(uint32_t num, uint32_t was, uint32_t to) { /* 0 done, 1 this model does not hold the old key (any more), -1 try again */
+    uint64_t m; uint32_t a, b; if (player()) return -1;
+    if (!was || !to || !(m = model_of(num)) || rd(m + 0x68, &a, 4) || rd(m + 0x21C, &b, 4) || (a != was && b != was) || (a != was && a != to) || (b != was && b != to)) return 1;
+    if (b != to && wr(m + 0x21C, &to, 4) < 0) return -1;
+    if (a != to && wr(m + 0x68, &to, 4) < 0) { wr(m + 0x21C, &was, 4); return -1; }
+    return 0;
+}
+static int has_kit(uint32_t key) { /* the key means a file of looks */
+    static uint8_t t[12 * 4000]; static uint32_t n; static int pid; static uint64_t from; uint64_t a; uint32_t k;
+    if (pid != g_pid || !n || rd(g_base + VA_KIT, &a, 8) || a != from) { n = 0; pid = g_pid; if (rd(g_base + VA_KIT, &from, 8) || rd(g_base + VA_KIT - 0x28, &k, 4) || k < 100 || k > 4000 || !heap(from, 12ull * k) || rd(from, t, 12ull * k)) return 0; n = k; }
+    for (uint32_t i = 0; i < n; i++) if (!memcmp(t + 12 * i, &key, 4)) return 1;
+    return 0;
+}
+static void walk_step(int max) { /* a few models at a time, so that nothing else has to wait */
+    if (g_nwalk && g_walkpid != g_pid) { g_nwalk = 0; g_walknum = WALK0; } /* the game was started again: they all have their own key */
+    if (player()) return;
+    if (!g_call) { for (g_walknum = WALK0; g_nwalk && max--; ) { if (look_key(g_walk[g_nwalk - 1].num, KEY_MANDY, g_walk[g_nwalk - 1].key) < 0) return; g_nwalk--; } return; }
+    for (g_walkpid = g_pid; g_walknum < WALK1 && g_nwalk < 200 && max--; g_walknum++) {
+        uint64_t m = model_of(g_walknum); uint8_t r[0x220]; uint32_t rig, kind, idle, k, k2; if (!m || !heap(m, sizeof r) || rd(m, r, sizeof r)) continue;
+        memcpy(&rig, r + 0x58, 4); memcpy(&kind, r + 0x110, 4); memcpy(&idle, r + 0x84, 4); memcpy(&k, r + 0x21C, 4); memcpy(&k2, r + 0x68, 4);
+        if (rig != 0x1403C8Fu || kind != 0x88065327u || idle != 1 || k != k2 || k == KEY_MANDY || !has_kit(k)) continue;
+        g_walk[g_nwalk].num = g_walknum; g_walk[g_nwalk++].key = k; if (look_key(g_walknum, k, KEY_MANDY)) g_nwalk--;
+    }
+}
+static int walk_ready(void) { /* somebody near wears Mandy's head */
+    static uint8_t q[PED_SIZE * PEDS]; uint64_t pool, obj, m; uint32_t id; int h;
+    if (rd(g_base + A_POOL, &pool, 8) || rd(pool, &obj, 8) || rd(obj, q, sizeof q)) return 0;
+    for (uint32_t i = 0; i < PEDS; i++) {
+        memcpy(&m, q + PED_SIZE * i + 0x20, 8); memcpy(&id, q + PED_SIZE * i + 0x9C, 4); if (!m || (id & 0x1FFFF) != i || obj + PED_SIZE * i == g_p.ped) continue;
+        dress(obj + PED_SIZE * i, id, &h); if (h == 2) return 1;
+    }
+    return 0;
+}
+static void mandy_step(void) {
+    static unsigned last, retry, whole; unsigned t = now_ms();
+    if (!on_mandy && !g_nwalk) { g_call = g_ready = 0; return; }
+    if (t - last >= 1000 && !player()) {
+        last = t; mandy(-1);
+        if (on_mandy && !g_mandy && g_seen && t - retry >= 5000) { retry = t; mandy(1); } /* a save was loaded: Lucia's own list is back */
+        int me = on_mandy && g_mandy == 1 && g_seen && is_lucia(&g_p);
+        if (!me) whole = 0; else if (g_head < 2) whole = t ? t : 1;
+        g_call = me && whole && t - whole < 5000; g_ready = g_call && g_nwalk && g_head < 2 && walk_ready();
+    }
+    walk_step(8);
+}
+static void walk_end(void) { g_call = on_mandy = 0; for (int i = 0; i < 100 && g_nwalk; i++) { walk_step(200); if (g_nwalk) usleep(5000); } }
+static int police(void) { int r = six(); r |= cool(31); scan_start(1); g_watch = 2; g_watch_at = now_ms(); return r < 0 ? -1 : 0; }
+static void police_again(void) { uint32_t w[2]; if (g_scan >= 0 || now_ms() - g_watch_at < 20000) return; g_watch_at = now_ms(); g_watch--; if (!player() && g_p.wanted && !rd(g_p.wanted + WANTED, w, 8) && !w[1]) { int k = g_heat; scan_start(1); g_heat = k; } }
+static int cash(int64_t to) {
+    int64_t n; if (player() || to < 1 || to > WAL_MAX) return -1;
+    if (wallet(&n)) { if (!g_empty) return -1; g_fill = 1; return 0; } /* empty pocket: filled as soon as the game puts some money in */
+    g_fill = 0;
+    g_keep = to; return n == to ? 0 : wr(g_wal + 0x18, &to, 8);
+}
+/* While on, the amount in the pocket never goes down; what is earned is kept as the new amount. */
+static void money(void) {
+    static unsigned last; int64_t n; unsigned t = now_ms();
+    if (t - last < 250) return; last = t;
+    if (player()) return;
+    if (wallet(&n)) return;
+    if (g_keep < 0 || n > g_keep) g_keep = n;
+    else if (n < g_keep && wr(g_wal + 0x18, &g_keep, 8) >= 0) g_walfix++;
+}
+static void tick(void) {
+    if ((on_god || on_health) && !player()) { note(0, g_p.health); if (same_other()) note(1, g_q.health); }
+    if (on_god) { god(1); tank(1); }
+    if (on_health) heal();
+    if (on_stamina) stamina(1);
+    if (on_focus) focus(1);
+    if (on_car) { guard(1); if (!g_carflag) car(1); }
+    if (on_ammo) ammo(1);
+    if (on_carry) carry(1);
+    if (on_law || on_wanted) law();
+    if (on_flip) flip();
+    if (g_look) { uint64_t car = 0; if (rd(g_base + CAR_PTR, &car, 8) || car != g_lookcar) look_off(); }
+    if (on_wanted) { no_wanted(); search_off(); }
+    if (on_profile) { static unsigned last; unsigned t = now_ms(); if (t - last >= 500) { last = t; profile(1); } }
+    if (on_freeze) freeze(1);
+    if (on_season) season(1);
+    if (on_pic) { static unsigned last; unsigned t = now_ms(); if (t - last >= 250) { last = t; pic_set(on_pic); } }
+    if (on_money) money();
+    mandy_step();
+    scan_step();
+    if (g_watch > 0) police_again();
+    if (g_fill && !player()) { int64_t n; if (!wallet(&n)) cash(WAL_MAX); }
+}
+/* writes a byte back unchanged: proves the write path without changing anything */
+static int selftest(void) {
+    uint8_t a; if (player() || rd(g_p.flags + GOD_A, &a, 1)) return -1;
+    return wr(g_p.flags + GOD_A, &a, 1);
+}
+static void reply(int fd, const char *type, const char *b, size_t n) {
+    char h[256]; int l = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", type, n);
+    if (send(fd, h, (size_t)l, 0) != l) return;
+    while (n) { ssize_t k = send(fd, b, n, 0); if (k <= 0) return; b += k; n -= (size_t)k; }
+}
+static int serve(int fd) {
+    char q[2048], out[3400], lg[700]; size_t n = 0; int quit = 0, res = 0;
+    struct timeval tv = {1, 0}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    while (n < sizeof q - 1) { ssize_t k = recv(fd, q + n, sizeof q - 1 - n, 0); if (k <= 0) break; n += (size_t)k; q[n] = 0; if (strstr(q, "\r\n\r\n")) break; }
+    q[n] = 0;
+    if (!strncmp(q, "GET / ", 6)) { reply(fd, "text/html; charset=utf-8", PAGE, sizeof PAGE - 1); return 0; }
+    if (!strncmp(q, "GET /api/copies ", 16)) { int m = 0; for (int i = 0; i < g_ncp && m < 3300; i++) m += snprintf(out + m, sizeof out - (size_t)m, "%d %x+%x+%x %d %llx\n", i, g_cp[i].k, g_cp[i].a, g_cp[i].b, g_cp[i].loc, (unsigned long long)g_cp[i].at); reply(fd, "text/plain", out, (size_t)m); return 0; }
+    if (!strncmp(q, "POST /api/", 10)) {
+        if (!strstr(q, "\r\nX-Trainer: 1\r\n") && !strstr(q, "\r\nx-trainer: 1\r\n")) return 0;
+        const char *c = q + 10;
+        if (!strncmp(c, "god/1 ", 6)) { res = god(1); on_god = res >= 0; if (on_god) res |= tank(1); }
+        else if (!strncmp(c, "god/0 ", 6)) { on_god = 0; res = god(0) | tank(0); }
+        else if (!strncmp(c, "ammo/1 ", 7)) { res = ammo(1); on_ammo = res >= 0; }
+        else if (!strncmp(c, "ammo/0 ", 7)) { on_ammo = 0; res = ammo(0); }
+        else if (!strncmp(c, "carry/1 ", 8)) { res = carry(1); on_carry = res >= 0; }
+        else if (!strncmp(c, "carry/0 ", 8)) { on_carry = 0; res = carry(0); }
+        else if (!strncmp(c, "look/", 5) && c[5] >= '0' && c[5] <= '5' && c[6] == ' ') res = look(c[5] - '0');
+        else if (!strncmp(c, "law/2 ", 6)) law();
+        else if (!strncmp(c, "law/1 ", 6)) on_law = 1;
+        else if (!strncmp(c, "law/0 ", 6)) on_law = 0;
+        else if (!strncmp(c, "tp/", 3)) res = tp_test(c + 3);
+        else if (!strncmp(c, "spot ", 5)) { res = here(g_spot); g_spotok = !res; }
+        else if (!strncmp(c, "spotgo ", 7)) res = g_spotok ? go_to(g_spot) : -1;
+        else if (!strncmp(c, "mark ", 5)) res = go_mark();
+        else if (!strncmp(c, "clip/key/", 9)) { g_clip.keys = (unsigned)atoi(c + 9) & 63; g_clip.key_t = now_ms(); reply(fd, "application/json", "{}", 2); return 0; }
+        else if (!strncmp(c, "clip/1 ", 7)) res = clip_on();
+        else if (!strncmp(c, "clip/0 ", 7)) res = clip_off();
+        else if (!strncmp(c, "back ", 5)) { float w[3]; memcpy(w, g_last, 12); res = g_lastok ? go_to(w) : -1; }
+        else if (!strncmp(c, "go/", 3)) { int v[3]; float w[3]; if (sscanf(c + 3, "%d/%d/%d", v, v + 1, v + 2) == 3) { for (int i = 0; i < 3; i++) w[i] = (float)v[i]; res = go_to(w); } else res = -1; }
+        else if (!strncmp(c, "cp/", 3)) res = cp_test(c + 3);
+        else if (!strncmp(c, "roll ", 5)) g_roll = on_flip;
+        else if (!strncmp(c, "rollo ", 6)) { if (on_flip && !g_testcar && (g_testcar = still_car())) g_testroll = 1; } /* the same on an empty vehicle */
+        else if (!strncmp(c, "flip/1 ", 7)) on_flip = 1;
+        else if (!strncmp(c, "flip/0 ", 7)) on_flip = 0;
+        else if (!strncmp(c, "car/1 ", 6)) { on_car = 1; guard(1); res = car(1); }
+        else if (!strncmp(c, "car/0 ", 6)) { on_car = 0; guard(0); }
+        else if (!strncmp(c, "focus/1 ", 8)) { on_focus = 1; res = focus(1); }
+        else if (!strncmp(c, "focus/0 ", 8)) { on_focus = 0; res = focus(0); }
+        else if (!strncmp(c, "stamina/1 ", 10)) { on_stamina = 1; res = stamina(1); }
+        else if (!strncmp(c, "stamina/0 ", 10)) { on_stamina = 0; res = stamina(0); }
+        else if (!strncmp(c, "health/1 ", 9)) { on_health = 1; res = heal(); }
+        else if (!strncmp(c, "health/0 ", 9)) on_health = 0;
+        else if (!strncmp(c, "cool/1 ", 7)) res = cool(1);
+        else if (!strncmp(c, "cool/2 ", 7)) res = cool(2);
+        else if (!strncmp(c, "cool/3 ", 7)) res = cool(3);
+        else if (!strncmp(c, "cool/4 ", 7)) res = cool(4);
+        else if (!strncmp(c, "cool/8 ", 7)) res = cool(8);
+        else if (!strncmp(c, "cool/16 ", 8)) res = cool(16);
+        else if (!strncmp(c, "cool/31 ", 8)) res = cool(31);
+        else if (!strncmp(c, "wanted/1 ", 9)) { on_wanted = 1; res = no_wanted(); }
+        else if (!strncmp(c, "wanted/0 ", 9)) on_wanted = 0;
+        else if (!strncmp(c, "profile/1 ", 10)) { res = profile(1); on_profile = res >= 0; }
+        else if (!strncmp(c, "profile/0 ", 10)) on_profile = 0;
+        else if (!strncmp(c, "police ", 7)) res = police();
+        else if (!strncmp(c, "mandy/1 ", 8)) { res = mandy(1); on_mandy = !res; }
+        else if (!strncmp(c, "mandy/0 ", 8)) { on_mandy = 0; res = mandy(0); }
+        else if (!strncmp(c, "find ", 5)) { g_wal = 0; }
+        else if (!strncmp(c, "cash ", 5)) res = cash(WAL_MAX);
+        else if (!strncmp(c, "money/1 ", 8)) { on_money = 1; g_keep = -1; }
+        else if (!strncmp(c, "money/0 ", 8)) on_money = 0;
+        else if (!strncmp(c, "star/up ", 8)) res = star(1);
+        else if (!strncmp(c, "star/down ", 10)) res = star(-1);
+        else if (!strncmp(c, "freeze/1 ", 9)) { res = freeze(1); on_freeze = res >= 0; }
+        else if (!strncmp(c, "freeze/0 ", 9)) { on_freeze = 0; res = freeze(0); }
+        else if (!strncmp(c, "vig/1 ", 6)) res = pic_sw(P_VIG, 1);
+        else if (!strncmp(c, "vig/0 ", 6)) res = pic_sw(P_VIG, 0);
+        else if (!strncmp(c, "dof/1 ", 6)) res = pic_sw(P_DOF, 1);
+        else if (!strncmp(c, "dof/0 ", 6)) res = pic_sw(P_DOF, 0);
+        else if (!strncmp(c, "flare/1 ", 8)) res = pic_sw(P_FLARE, 1);
+        else if (!strncmp(c, "flare/0 ", 8)) res = pic_sw(P_FLARE, 0);
+        else if (!strncmp(c, "season/1 ", 9)) { res = season(1); on_season = res >= 0; }
+        else if (!strncmp(c, "season/0 ", 9)) { on_season = 0; res = season(0); }
+        else if (!strncmp(c, "time/", 5) && c[5] >= '0' && c[5] <= '2' && c[6] >= '0' && c[6] <= '9' && c[7] == ' ') res = set_hour((c[5] - '0') * 10 + c[6] - '0');
+        else if (!strncmp(c, "heal ", 5)) res = heal();
+        else if (!strncmp(c, "selftest ", 9)) res = selftest();
+        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; quit = 1; } /* a new version takes over: leave everything as it is */
+        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; quit = 1; }
+        else return 0;
+    } else if (strncmp(q, "GET /api/state ", 15)) return 0;
+    player(); Attr h, h2, t; other(); uint32_t w[2] = {0, 0};
+    if (attr_read(g_p.health, &h)) h.cur = h.max = 0;
+    if (!same_other() || attr_read(g_q.health, &h2)) h2.cur = h2.max = 0;
+    if (attr_read(g_p.stamina, &t)) t.cur = t.max = 0;
+    float fo[4] = {0, 0, 0, 0}; uint64_t fob[2]; Attr fa; if (!focus_objs(fob) && !attr_read(fob[0] + 8, &fa)) { fo[0] = fa.max; fo[3] = fa.cur; }
+    if (g_p.wanted) rd(g_p.wanted + WANTED, w, 8);
+    if (!on_car || g_carflag) car(0);
+    if (!on_profile) profile(0);
+    int64_t wn = -1; mandy(-1);
+    int ng = 0; for (int k = 0; k < GUARD; k++) ng += g_guard[k].rec != 0;
+    int32_t cp[2] = {0, 0}; int ik = inv_find(); uint8_t av = 0, pv = 0;
+    if (ik >= 0) { rd(g_inv[ik].inv + INV_CAP, cp, 8); rd(g_inv[ik].inv + INV_AMMO, &av, 1); rd(g_inv[ik].pedc + PEDC_AMMO, &pv, 1); }
+    int ll = 0; lg[0] = 0;
+    for (unsigned i = g_nlog > 12 ? g_nlog - 12 : 0; i < g_nlog && ll < (int)sizeof lg - 60; i++)
+        ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
+    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"now\":%u,\"log\":[%s]}",
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, !!(on_pic & P_VIG), !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, now_ms(), lg);
+    reply(fd, "application/json", out, (size_t)l);
+    return quit;
+}
+static int allowed(uint32_t ip) { ip = ntohl(ip); return (ip & 0xFFFFFF00u) == LAN || ip == INADDR_LOOPBACK; }
+static void stop_old(void) {
+    int s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a; char b[1024];
+    memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (s < 0) return;
+    if (!connect(s, (struct sockaddr *)&a, sizeof a)) {
+        static const char r[] = "POST /api/quit HTTP/1.1\r\nX-Trainer: 1\r\n\r\n";
+        if (send(s, r, sizeof r - 1, 0) > 0) while (recv(s, b, sizeof b, 0) > 0) { }
+        close(s); usleep(500000); return;
+    }
+    close(s);
+}
+int main(void) {
+    clock_gettime(CLOCK_MONOTONIC, &g_t0);
+    signal(SIGPIPE, SIG_IGN); stop_old();
+    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1; struct sockaddr_in a;
+    memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 8)) { say("GTA6 Trainer: 6171 portu açılamadı"); return 1; }
+    say("GTA6 Trainer hazır\nTelefondan: http://PS5-IP:6171");
+    for (int quit = 0; !quit;) {
+        struct pollfd p = {s, POLLIN, 0};
+        if (poll(&p, 1, g_clip.on ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || on_money || on_mandy || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
+            struct sockaddr_in c; socklen_t cl = sizeof c; int fd = accept(s, (struct sockaddr *)&c, &cl);
+            if (fd >= 0) { if (allowed(c.sin_addr.s_addr)) quit = serve(fd); close(fd); }
+        }
+        tick();
+        for (int i = 0; i < 7 && ((g_fast && on_flip) || g_tp.on || g_go.phase || g_cpend || g_clip.on); i++) { usleep(3000); clip_step(); if (g_fast && on_flip) flip(); tp_step(); go_step(); cp_step(); }
+    }
+    close(s); return 0;
+}

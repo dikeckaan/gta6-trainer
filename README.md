@@ -1,0 +1,151 @@
+# gta6-trainer
+
+GTA VI (PPSA01547, 01.003.001) için yalnız veri değiştiren PS5 trainer'ı. Oyunun koduna dokunmaz.
+Başka bir oyun sürümünde kendini durdurur: adresler sürüme özeldir.
+
+- Sayfa: `http://<PS5>:6171` (yalnız 192.168.2.0/24 ağından açılır, `LAN` tanımı `trainer.c` içinde).
+- PS5'te: Payload Manager listesinden `gta6-trainer.elf`. Oyun yeniden açılınca kendisi bağlanacak şekilde yazıldı, denenmedi.
+- Derleme: `build.sh`, `../sdk/ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
+  (denenen commit: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
+- `probe.c`, `cl.py`, `comps.py`: adres bulmak için yalnız okuyan araç.
+
+Ölümsüzlük nasıl çalışıyor (2026-12-25'te oyunda denendi):
+- Bayraklar (1049, 540) tek başına hasarı kesmiyor. Asıl koruma can havuzu: normali 130, trainer 900.000 yapıyor (25 ms'de bir doldurur), kapatınca geri yazıyor.
+- Can ve kondisyon aynı yapıda. Görünen toplamlar her darbede şifreli kayıtlardan yeniden hesaplanır, bu yüzden kayıtların kendisi değiştirilir.
+- İki ana karakter var (karakter bayrakları 120 ve 121). Oyunun oyuncu adresi yalnız birini gösterir, trainer ikisini de korur.
+- Araba kazasında bir karakter 152 hasar aldı ve ölmedi.
+- 50.000'lik havuzla benzinlik patlaması öldürdü: bir karakterden ~10.000, diğerinden hepsi gitti. 900.000'lik havuz patlamada henüz denenmedi.
+- /api/state içindeki "log": son 12 can düşüşü [ms, karakter, önce, sonra].
+Dead Eye: 0x41 türü bileşen (vt 0xA0AA3B0), +0x70 ve +0x78'deki iki nesne; ilk nesnenin +0x08'i can gibi şifreli sayaç (azami 10, sonra 15).
+Sayacı boşaltan bizdik (2026-12-25 23:0x, kontrollü ölçüm): karakter bayrağı (GOD_A/GOD_B) açıkken oyun Dead Eye'ı saniyede 2,5 boşaltıyor ve başlatmıyor. Hasar bayrağı (vt 0x9F3B810, +0x10 bit 0x10) ve 900.000'lik can havuzu boşaltmıyor. Ölümsüzlük artık yalnız bu ikisi. +0xBC bit 0x20 açıkken de başlatılamıyordu, kapalı tutuluyor.
+2026-12-25 22:47: karakter kaydı değişince (ya da geç oluşunca) trainer 0x41 ve 0x44 adreslerini kaybediyordu; "fo" ve "st" 0/0 görünüyor, düğme boşa çalışıyordu. refresh() kaybolan kaydı yarım saniyede bir yeniden arıyor.
+Daha önce doldurulan 0x34 türü (35/35/100) Dead Eye değildi, başka kişilerde de var.
+Araba ölümsüz: hasar kaydı B tablosunun 24. tür havuzunda (satır 0x8B0, vt 0x9F3B780, +0x08 sahibi) ve ancak ilk darbede oluşuyor.
++0x68, +0x6C, +0x70 hasar oranları (0 sağlam, 1 hurda). Trainer 25 ms'de bir 0'a çekiyor; hafif çarpmada 0,17'den 0'a indi ve öyle kaldı.
+Sert çarpışmada %41'e çıkan hasar her seferinde 0'a çekildi. Patlamada henüz denenmedi. /api/state: "peak" en yüksek hasar, "fixes" düzeltme sayısı.
+Araç bileşen tablosu: 700 araç x 51 tür, satırlar 0xDBF7FD0, havuzlar 0xDBF7FE0 (bkz. vcomp.py).
+GronedWaffel/Caminos-GTA-6-Mod-Menu (GPL-3.0-or-later) kodundan alınan, yalnız veri değiştiren üç yöntem (yerleri 01.003.001'de doğrulandı):
+- Gerçek ölümsüzlük: varlık grubu tablosu (kişiler 0xE68C4DC, araçlar 0xE68C2A4; +0x3B hasar türü) → 0x28 baytlık kayıt, vt 0x9F3B810, +0x10 bit 0x10.
+  Park hâlindeki arabalarda kayıt var (değer 4), oyuncu binince siliniyor. Trainer 25 m içindeki arabalara biti binmeden önce koyuyor.
+- Sınırsız mermi: 0x26 türü bileşen +0x18 → envanter (vt 0xA07D4D0) +0x44E bit 0; 0x0F türü bileşen +0x15D4 bit 0x800.
+- Taşıma sınırı (envanter +0x3C4, +0x3C8) işe yaramadı: menü ayrıca oyunun kodunu 5 yerde değiştiriyor. Düğme sayfadan kaldırıldı.
+Sınırsız mermi oyunda çalışıyor (kullanıcı denedi). Ölümsüzlük bayrağı açıkken 9 dakikada hiç can düşmedi.
+Menünün kendisi yalnız PPSA38500 01.002.001 için; silah verme oyunun kod adreslerini çağırdığı için taşınamadı.
+Kondisyon artırma ve aranma sıfırlama oyunda henüz denenmedi.
+Banka parası bellekte düz değer olarak bulunamadı.
+
+`ptwalk.c` ps5debug-NG / ViceTuner'dan alınmıştır (GPL-3.0), bu yüzden bütün program GPL-3.0'dır.
+
+Araba hasarı (2026-12-25): R +0x68/+0x6C/+0x70 oranları yalnız gösterge. Sıfırlanınca oyun gizli toplamı geri yazıyor, 20 saniyede %35'ten %48'e çıktı. Orta oran lastikle ilgili görünüyor. Gizli toplam henüz bulunamadı.
+0x9 türündeki +0xD4 ve +0xE8 de yalnız kopya. R +0x1C8 = 128, +0x1CC/+0x1D0 darbe sayacı, +0x1D8 sıra numaraları, +0x1E0 son 128 darbenin göstergeleri. Sıradaki ipucu bu liste.
+Trafikten alınan arabalarda ölümsüzlük bayrağı görülmedi. Çalınan bir tankta bayrak binince de kaldı: 6,5 dakika polis ateşi altında hasar 0.
+Aranma: 0x4A +0x5EF8 puan, +0x5EFC yıldız, iki ana karakterde ayrı ayrı; ikisi de sıfırlanmalı. +0x5F04 (6) sınır gibi ama oyun her suçta geri yazıyor.
+Yeni sürüme geçerken /api/swap kullan: quit'ten farklı olarak hiçbir korumayı geri almaz.
+Trafik arabası (2026-12-25, oyunda henüz denenmedi): kayıt yalnız araç tablosundaki u16 (satır = araç sırası * 63 + 0x1c, boşsa 0xFFFF) ve kaydın +0x08 sahibiyle bağlı; 32 kayıtlı arabanın 32'sinde uyuyor.
+Trainer, 60 m'den uzaktaki ve değeri 0 ya da 4 olan bir kaydı binilen arabaya devrediyor (lend). Durumda lent = devredilen, lentbad = başarısız, donors = hazır kayıt.
+
+2026-12-25 akşam sürümü (önceki sürüm: gta6-trainer.v14.elf, trainer.v14.c):
+- Trafikten alınan arabalarda ölümsüzlük oyunda doğrulandı (kullanıcı denedi).
+- Polis: peşe takılan şey yıldız değil, olay kaydı. Havuz 0xCC90020 (42 kayıt, 0xB2B0 bayt, vt 0xA2D2A90), +0x2A78 şüphelinin numarası.
+  0x1FFFF yazılınca oyun olayı hemen kapatıyor. Aranma düğmesi açıkken bu da çalışır. 21 saniyelik ölçümde hiç olay açılmadı; polislerin
+  gerçekten uzaklaştığı oyuncu tarafından doğrulanmadı.
+- Takla düzeltme: aracın esas duruşu gövde +0x40 -> e, +0x50 sağ, +0x60 ön, +0x70 yukarı, +0x80 yer. Öbür kopyalar buradan yazılıyor.
+  Boş bir araçta yere yazmanın işe yaradığı ölçüldü; döndürme hesabı tiptest.c ile sınandı (yaklaşık 200 bin duruş, 0 hata).
+  Bu haliyle oyunda bir arabayı düzelttiği HENÜZ görülmedi.
+- Dış görünüm hasarı ve sola çekme çözülmedi. İpuçları: tür 0x9 +0x18 bayrakları (/api/look/1..5 denemesi hiç yapılmadı), tür 0x0 +0x338..+0x350.
+- /api/roll, /api/rollo, /api/look yalnız deneme içindir.
+
+Bitmeyen cooldown (2026-12-25, ilk düğme sürümünde yine takıldı, son sürümde şikâyet yok): yıldızı sıfırlayınca oyun 0x4A bileşeninde yaklaşık 35 dakikalık bir arama başlatıyor.
+- Oyun saati (ms) +0x56B0. Üç alan +0x56C0'dan, 0x1E0 arayla: +0x1B0 durum, +0x1CC bitiş, +0x118/+0x11C araç, +0x168 kıyafet.
+- Suç kayıtları +0x5F90'dan, 0x170 arayla, 24 tane: +0x38 ve +0x64 etkin işaretleri, +0xB8 suç, +0xC0 bitiş, +0x140 işaretçi (dokunma).
+- Blok başlığı +0x5F80: alt bayt kayıt sayısı (24), üstündeki bayt oyunun kendi sayacı (0x118, 0xB18 görüldü). Yalnız alt bayta bak.
+- Bitiş saatini öne çekmek yetmiyor. Alanı temiz bir alanın değerlerine döndürmek ve etkin işaretlerini silmek de tek başına yetmedi (cool/15).
+- +0x5680/+0x5684 iki takılmada da donmuş duruyordu (11,5/0,7 ve 101,3/2,6), normal kovalamacada -1/-1. Artık -1 yapılıyor (cool/16, düğmede search_off); kullanıcı 26.12'de "çok iyi çalışıyor" dedi (düğme açıktı).
+
+Criminal Profile (2026-12-26, oyunda yazıldı ve ayrı araçla okunarak doğrulandı; önceki sürüm: gta6-trainer.v15.elf, trainer.v15.c):
+- Oyundaki adı "temperament". Yönetici 0xC282B30 (vt 0xA270FC8): +0x140 sınırlar (+0x20 = -100, +10), +0x148 grup sayısı, +0x150 gruplar.
+  Grup = 16 denetim baytı + 16 yuva, yuva 0x170 bayt: +0 anahtar (Jason 0x257E5BAC, Lucia 0x2FE5AF54), +0x14 karakter, +0x14C puan, +0x150 durum (3 = Irredeemable).
+  -11 üstü Professional, -41 üstü Hardened, -71 üstü Violent, altı Psycho. Düzen: ACDevkit/Kerosene research/temperament (MIT, lixiangwuxian ve Gamen0ut).
+- Düğme açıkken yarım saniyede bir puanı +10, durumu 0 yapıyor. Kapatınca puan olduğu gibi kalır, oyun yeniden düşürebilir.
+- Değiştirmeden önceki puanlar: Jason -94,625, Lucia -92,625, ikisinin durumu 0.
+
+Konum biçimi: 32 m'lik kareler (64 değil: genel bellekteki gerçek yerlerle karşılaştırıldı, 2026-12-26). Kişi/araç +0x70 x,y,z, +0x7C iki s16 kare numarası; gerçek yer = kare * 32 + x.
+  x, y karenin dışına birkaç metre taşabilir, oyun kareyi hemen değiştirmiyor.
+dist2() kareleri hesaba katmıyor, uzaklıklar yanlış çıkabiliyor (henüz düzeltilmedi).
+
+"Aranma yok" (2026-12-26): kullanıcı yine takılan arama bildirdi, düğme kapalı bırakıldı. Takılıyken bilinen bütün 0x4A alanları temizdi.
+Olası kaynak "heat" kayıtları (Kerosene research/heat): seviye karması + 0x6B1418B5 yan yana; PC'de seviye 0 yapılınca "Heat cleared". PS5'te o sırada
+bulunan iki kayıt sahipsizdi (boşaltılmış bellek), canlı kayıt henüz görülmedi.
+
+`probe.c` V komutu: bir kutunun içindeki konumları arar (düz ya da kareli; kareli hali 64 ile çarpıyor, yanlış, 32 olmalı). `cl.py` box().
+
+CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PPSA01547_01.003.001_41f5ceab.json; önceki sürüm gta6-trainer.v16.elf, trainer.v16.c, page.v16.html):
+- Hepsi oyunun koduna yazıyor ya da Master Code'a (kod) bağlı; dosyaları olduğu gibi kullanılmadı. Aynı işi veriyle yapanlar bu trainer'a yazıldı.
+- Saat: 0xDC08A20 = haftanın günü, gün, ay (0'dan), yıl, saat, dakika, saniye, ms (8 x s32). 0xAF0C4C0 = oyun dakikası başına ms (5000), hemen öncesi hız çarpanı (1.0f).
+  "Saati durdur" bu 5000'i 2000000000 yapar, kapatınca 5000'e döner. Yığın dışında yazılan yalnız bu iki yer (wr_clock bunları sınırlar).
+- Yıldız ekle/azalt: 0x4A +0x5EF8 puan ve yıldız birlikte (1, 400, 1000, 5000, 9500).
+- 6 yıldız ("ölene kadar"): puan ve yıldız silinince oyun 2 saniyede 20000 / 6'yı geri koyuyor. 6. yıldızla dolan alanlar: +0x5F54 = 3, +0x5F00 = 6 (ve 5),
+  +0xC7D0 = 3, +0xC7D4 = 6, +0xC7D8 = 6, +0xC7DC 0x400 -> 0xC08. "6 yıldızı sil" bunları eski değerine çeviriyor.
+- Para: envanter kaydı 0x48 bayt, vt 0xA2EF990: +0x08 içindekiler, +0x10 u16 kaç tane, +0x18 s64 miktar, +0x20 = 1<<63, +0x28 kendi kimliği, +0x30 üstündeki kayıt, +0x40 türü.
+  Her karakterin cebi ayrı: karakter (tür = envanter +0x0C) > 0xC83AE766 > 0x58DD14DA > para. Eskiden belleği tarayıp ilk bulduğu cebi dolduruyordu ve o Jason'ındı, Lucia'da 0 görünüyordu; artık
+  oynanan karakterinkini doğrudan buluyor. Cep boşken kayıt hiç yok: düğmeye basılınca bekler, oyun ilk parayı koyunca 20000 yapar (oyunda oldu). Sınır 20000, üstü alışverişi bozuyor (Kerosene research/cash).
+- Takılan polis = "heat" kayıtları (0x4A dışında, yığında): +0 sayı ve 1, +0xC0 iki sayı (eşit olmayabilir), +0xD0 seviye karması, +0xD4 = 0x6B1418B5. 6 yıldızdan sonra seviye 6 (0x9326A70C) kalıyor.
+  "Polisi tamamen sil" = yıldız + 0x4A alanları + bu seviyelerin 0 yapılması. 4 kayıt silindi, okunarak doğrulandı (Kerosene research/heat, MIT).
+- Lucia yerine Mandy: aşağıdaki "Mandy" başlığına bak.
+- Dalış oksijeni, vinyet, alan derinliği, mercek parlaması, 40/60 FPS, 1080p, hava düzeltme, birinci şahıs, kıyafetsiz: listede yalnız kod yaması var, retail kopyada uygulanamaz. Veriyle yapılıp yapılamayacağı araştırılmadı.
+
+## Işınlanma (2026-12-26)
+
+- Arabada: örneğin (gövde +0x40, vt 0xA311010) +0x80 yerine 16 bayt yazmak yetiyor, oyun yeni yeri kabul ediyor. +0x70'e de yazınca araba 30 m sıçradı, ona yazılmıyor.
+- `go_to()`: hedefin 0,7 m üstünde 2,5 sn hızsız tutar (zemin yüklensin), bırakır, 5 sn izler. 8 m'den fazla düşerse geri koyup 4 sn tutar, üç denemeden sonra eski yere döner.
+- Oyunda denendi: 419 m, ilk denemede yola indi, sürüş devam etti. Kayıtlı yere ve geri dönüş düğmesi var (yer trainer kapanınca unutulur).
+- Yayada olmuyor: bileşen 0x38 +0x28 aynı tür örnek, ama yazılan yer geri alınıyor. 0x22 +0x68 (+0x190, +0x210), 0x32 (+0x70, +0xE0, +0x510) de yetmedi. `/api/cp/ms/dx/dy/dz/ilk/son` bütün kopyaları birlikte dener, yayada henüz denenmedi. Yayada kapalı.
+- Harita işareti: 0xDBF5D60 u32 simge numarası (0 = işaret yok), +0x10 x, y, z dünya metresi; x, y'nin ikinci kopyası 0xAEEC344. "İşarete git" (`/api/mark`) oyunda denendi: 7,8 km, ilk denemede indi.
+  Haritası açıkken alınan genel veri kopyaları karşılaştırılarak bulundu. 0xB376AB0'dan başlayan liste rota değil, çarpışma noktaları.
+
+## Polis, son durum
+
+- "Bir suç daha işlersen 6 yıldız": seviyesi 6 (0x9326A70C) olan bir heat kaydı duruyordu, +0xC0'daki iki sayısı 10 ve 1'di. Koşul eşitlik istediği için atlanıyordu. Eşitlik koşulu kalktı:
+  üç kayıt (6, 3, 1) kapandı, tüm yığın yeniden tarandı, seviye taşıyan kayıt kalmadı, 0x4A +0xC7DC'deki "burada aranıyor" bitleri de sıfırlandı. Silindikten sonra oyunda 1 yıldız görüldü, 6'ya fırlamadı.
+- Oyun takibi yeniden kurabildiği için 20 sn arayla iki kez daha bakılıyor.
+
+## Mandy (2026-12-26)
+
+- Bir karakterin yüzü, saçı ve kıyafeti bir parça listesi: {parça, kütüphane}. Kayıtlar 0xE47C240'taki depoda (yer sayısı, dolu sayısı, kayıtlar 0x50 bayt; +0 ad, +0x38 yer, +0x3C sayı, +0x40 liste).
+- 0x2ECA5F61, 0xA9B35519, 0x3D00FBCE Lucia'nın yuvaları değil, oyunun sırayla kullandığı geçici adlar. Oraya yazılan liste kıyafet değişince siliniyor (denendi, Lucia olarak kaldı).
+- Kıyafet "takım"larda kuruluyor (0xB061E1C: 192, sonra 0x80 baytlık kayıtlar: +0x10 ad, +0x48 yer, +0x4C sayı, +0x50 liste, +0x7A kullanımda). Gardıropta izlendi: önce 35 parçalık temel liste
+  (ad 0x8B4B1299: yüz, saç, vücut) kopyalanıyor, sonra kıyafet parçaları ekleniyor. Yanındakiler: 0xBA85F10E (31), 0xC6B50F1C ve 0x97D7B162 (giyilen, 39).
+- Mandy'nin 39 parçası (`mandy-parts.json`): kapalı duran yaya türlerinin görünüş anahtarı (+0x68, +0x21C) kısa süre Mandy'ninki yapıldı, oyun gerçek bir Mandy yayası giydirdi, liste onun üstünden okundu.
+  Kıyafet dosyaları ("pkit", 0xE47CD68: anahtar -> dosya no, Mandy 2264) yalnızca bir an yükleniyor. Anahtarlar geri alındı. `/api/key` ve `/api/kit` bu denemenin kalıntısı.
+- Anahtar temel listeye (0x8B4B1299) Mandy'nin 37 parçasını yazar; 0xD7C6BADD ve 0x768BC00A yerindeki iki parça Lucia'da kıyafet olduğu için bırakıldı.
+- 2026-12-26 13:43'te açıldı, 13:50 civarı oyuncu oyunu kendisi kapattı (çökme değil). Yeniden açılınca trainer hiçbir şey
+  yazmadığı halde temel liste 24 Lucia + 16 Mandy parçasıydı, 11 Lucia parçası yoktu: oyun listeyi KAYDA yazıyor. İkinci yeniden açılışta da aynıydı.
+  Kayıttan gelenler 0xDE172CC1 (3) ve 0xD915AECE (12) gruplarının tamamı + 0x7733F39E; yüz ve gövde yüklemede 0xBA85F10E'den (31 parça, Lucia) yeniden kuruluyor. Tam Mandy bu yüzden ancak oyun açıkken
+  kıyafet değişince geliyor: oyunda denendi, üstteki 34 parçanın 31'i Mandy, kalan 3'ü seçilen kıyafet, Lucia'ya özgü parça 0 (10 sn sabit). Oyuncu: vücut Mandy, yüz bozuk.
+- Bozuk yüzün nedeni: kafanın iki parçası (0xDA41B1AE yer 0x378AD10C, 0x9342C964 yer 0xEA24B45E, grup 0x918BB8A2) parça kataloğunda (0x102F3.....-0x102F9..... arası, {parça, tür, ...}) yüklü değildi;
+  oyun katalogda olmayan parçayı listeden atıyor. Yakında Mandy görünümlü bir yaya olunca (`/api/key`) oyun kafayı kataloğa yüklüyor, anahtarlar geri alındıktan 18 sn sonra hâlâ duruyordu.
+  Bu sırada kıyafet değişince kafa da geldi: 38 parçanın 35'i Mandy, iki kafa parçası üstünde; yaya türleri (109) geri alındı. Oyuncu: "yüz geldi".
+- Trainer'da (`mandy_step`): Mandy açık, Lucia oynanıyor ve kafa üstünde değilse 2600-2899 arasındaki yüklü olmayan kadın yaya türlerine Mandy'nin anahtarı verilir (saniyede birkaç yüz, 8'er 8'er); biri kafayı
+  giyince sayfada "Hazır" yazar. Kafa Lucia'ya geçtikten 5 sn sonra, anahtar kapanınca, Jason'a geçince ya da trainer değişince hepsi geri alınır (17 sınama Mac'te; oyunda 119 tür çevrilip geri alındı).
+  Kayıt yüklenip liste Lucia'ya dönerse açık anahtar listeyi yeniden yazar. Kafanın trainer'la kendiliğinden gelmesi oyunda henüz görülmedi. `/api/key` ve `/api/kit` kaldırıldı.
+- `mix` = listedeki yalnızca Mandy'ye ait parça sayısı. "Lucia'yı getir" düğmesi (`/api/mandy/0`) `mix` varken temel listeyi Lucia'nınkine çevirir, kıyafet değişince geçerli olur; oyunda denenmedi, mantığı Mac'te sınandı.
+  Karışık liste yedeğin üstüne yazılmaz. Yedek: konsolda `/data/gta6-trainer-lucia-base.bin`, burada `lucia-base.json`, ayrıca trainer'ın içinde (`LUCIA`).
+- Eski yol (model numarasını değiştirmek) kaldırıldı: model değişiyordu, görünüş Lucia kalıyordu.
+
+## Noclip (2026-12-26)
+
+- Yalnız arabada: `clip_step()` arabayı her birkaç ms'de düz ve hızsız olarak kendi tuttuğu yere yazar (örnek +0x50 sağ, +0x60 ileri, +0x70 yukarı, +0x80 yer), yer yalnız trainer'la değişir, duvarlar etkisiz.
+- Gaz: araba bileşeni 0x10 (vt 0xA1DECE0) +0x68, 0..1. Ön teker açısı: 0x0C (vt 0xA1DEC20) +0x148, sol artı, en çok ~0,5 rad. 38 sn sürüş örneklenip hız ve dönüşle karşılaştırılarak bulundu.
+- `/api/clip/1|0`, `/api/clip/key/<1 ileri, 2 geri, 4 sol, 8 sağ, 16 yukarı, 32 aşağı>` (0,45 sn geçerli). En çok 80 m/sn. Kapanınca 15 sn izlenir, zeminin altına düşen yukarı alınır, olmazsa başladığı yere döner.
+- Hesap Mac'te sınandı (18), oyunda henüz denenmedi.
+
+## CheatRunner listesinin kalanı (2026-12-26, yarım)
+
+- 33 hilenin 8'i koda "Master" kurar, 17'si ona bağlı, kalanı da koda yazar. Trainer'da veriyle yapılanlar: saat, yıldız, aranma, can, araba, ölümsüzlük, kondisyon, para, mermi, saati durdur, Mandy.
+- "Hava değişsin" (`/api/season/1|0`): 0xD6B2B08 u32 mevsim 0-3, hikâye 1'de tutuyor; hile bunu (ay+1)%12/3 yapıyor. Konulup geri alındığı sınandı, havanın gerçekten değiştiği oyunda görülmedi. `kur.sh` bu anahtarı geri açmaz.
+- 60 FPS: hilenin veri kısmını (0xAB01FE0) ViceTuner zaten yazıyor, sınır kalkmış; ölçülen 34-42.
+- Vinyet, alan derinliği, ışık parlaması: ViceTuner bunları kodla yapar, retail kopyada uygulamaz (sayfası açık gösterse de). Veri yolu adayı: 1407 değerlik dizi, güncelleme 0xD799580, çizim 0xD79AC40 (adım 0x1600 olabilir), vinyet sırası 741
+  (HSgod/ViceTuner src/offsets.h, vt_timecycle.h). Henüz okunmadı, oyun her karede yeniden yazıyor olabilir; asıl kaynak hava kayıtları (0xD6B2AE8 -> 181 kayıt x 0x50).
+- Tüp oksijeni ve birinci şahıs: veri yolu bulunmadı. "No clothing" yapılmayacak.
+- Bütün belleği taramak oyunu yavaşlatıyor (34 -> 23,6 FPS ölçüldü, sonra toparladı): oyun oynanırken büyük tarama yapma.
+- 2026-12-26 oyuncu: "eve girince mandynin yüzü yine silindi" (önceki durum worn 32, head 0; yeni sürüm kurulunca worn 0, head 0, walk 0). Nedeni bulunmadı.

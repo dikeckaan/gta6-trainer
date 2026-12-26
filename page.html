@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GTA 6 Trainer</title>
+<style>
+:root{--bg:#14121b;--card:#211d2c;--ink:#f6f1ff;--dim:#a99fbd;--on:#ff7ab8;--ok:#59d99d;--bad:#ff8a6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:460px;margin:0 auto;padding:20px 16px 40px}h1{font-size:22px;margin:0 0 4px}
+#msg{color:var(--dim);margin:0 0 18px;min-height:22px}#msg.bad{color:var(--bad)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;margin-bottom:10px}
+.row small{display:block;color:var(--dim)}b{font-weight:600}
+button{font:inherit;color:var(--ink);background:#3a3349;border:0;border-radius:10px;padding:11px 16px;min-height:44px;cursor:pointer}
+button:disabled{opacity:.45}button:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+[hidden]{display:none!important}#keys button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}#keys button.down{background:var(--on)}
+.two{display:flex;gap:8px;flex:none}.wide{flex-wrap:wrap}.wide>span{flex:1 0 100%}.wide .two{flex:1 0 100%;flex-wrap:wrap}.wide .two>button{flex:1 0 40%;padding:0 8px}select{font:inherit;color:var(--ink);background:#3a3349;border:0;border-radius:10px;padding:0 10px;min-height:44px}select:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+.sw{width:58px;min-height:34px;height:34px;padding:0;border-radius:17px;position:relative;flex:none}
+.sw::after{content:"";position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--ink);transition:left .15s}
+.sw[aria-checked=true]{background:var(--on)}.sw[aria-checked=true]::after{left:28px}
+@media(prefers-reduced-motion:reduce){.sw::after{transition:none}}
+</style></head><body><main>
+<h1>GTA 6 Trainer</h1><p id="msg" role="status">Bağlanıyor…</p>
+<div class="row"><span><b>Ölümsüzlük</b><small id="s-god"></small></span><button class="sw" role="switch" data-f="god" aria-label="Ölümsüzlük"></button></div>
+<div class="row"><span><b>Can hep dolu</b><small id="s-health"></small></span><button class="sw" role="switch" data-f="health" aria-label="Can hep dolu"></button></div>
+<div class="row"><span><b>Canı şimdi doldur</b><small>Tek seferlik</small></span><button id="heal">Doldur</button></div>
+<div class="row"><span><b>Sınırsız mermi</b><small id="s-ammo"></small></span><button class="sw" role="switch" data-f="ammo" aria-label="Sınırsız mermi"></button></div>
+<div class="row"><span><b>Araba ölümsüz</b><small id="s-car"></small></span><button class="sw" role="switch" data-f="car" aria-label="Araba ölümsüz"></button></div>
+<div class="row"><span><b>Takla düzeltme</b><small id="s-flip"></small></span><button class="sw" role="switch" data-f="flip" aria-label="Takla düzeltme"></button></div>
+<div class="row"><span><b>Dead Eye hep dolu</b><small id="s-focus"></small></span><button class="sw" role="switch" data-f="focus" aria-label="Dead Eye hep dolu"></button></div>
+<div class="row"><span><b>Sınırsız kondisyon</b><small id="s-stamina"></small></span><button class="sw" role="switch" data-f="stamina" aria-label="Sınırsız kondisyon"></button></div>
+<div class="row"><span><b>Aranma yok</b><small id="s-wanted"></small></span><button class="sw" role="switch" data-f="wanted" aria-label="Aranma yok"></button></div>
+<div class="row"><span><b>Criminal Profile düzelt</b><small id="s-profile"></small></span><button class="sw" role="switch" data-f="profile" aria-label="Criminal Profile düzelt"></button></div>
+<div class="row"><span><b>Polisi tamamen sil</b><small id="s-police"></small></span><button id="police">Sil</button></div>
+<div class="row"><span><b>Yıldız ekle, azalt</b><small>En çok 5</small></span><span class="two"><button id="down" aria-label="Yıldız azalt">−</button><button id="up" aria-label="Yıldız ekle">+</button></span></div>
+<div class="row"><span><b>Cebini doldur</b><small id="s-cash"></small></span><button id="cash" style="white-space:nowrap">20.000 $</button></div>
+<div class="row"><span><b>Para azalmasın</b><small id="s-money"></small></span><button class="sw" role="switch" data-f="money" aria-label="Para azalmasın"></button></div>
+<div class="row wide"><span><b>Işınlan</b><small id="s-go"></small></span><span class="two"><button class="act" id="mark">İşarete git</button><button class="act" id="spot">Burayı kaydet</button><button class="act" id="spotgo">Oraya git</button><button class="act" id="back">Geri dön</button></span></div>
+<div class="row"><span><b>Noclip</b><small id="s-clip"></small></span><button class="sw" role="switch" data-f="clip" aria-label="Noclip"></button></div>
+<div class="row wide" id="keys" hidden><span><small>Basılı tut. Kolda gaz ileri götürür, direksiyon döndürür.</small></span><span class="two"><button data-k="16">Yukarı</button><button data-k="1">İleri</button><button data-k="4">Sola dön</button><button data-k="8">Sağa dön</button><button data-k="32">Aşağı</button><button data-k="2">Geri</button></span></div>
+<div class="row"><span><b>Lucia yerine Mandy</b><small id="s-mandy"></small></span><button id="lucia" hidden style="white-space:nowrap">Lucia'yı getir</button><button class="sw" role="switch" data-f="mandy" aria-label="Lucia yerine Mandy"></button></div>
+<div class="row"><span><b>Saati ayarla</b><small id="s-clock"></small></span><span class="two"><select id="hour" aria-label="Saat"></select><button id="time">Ayarla</button></span></div>
+<div class="row"><span><b>Saati durdur</b><small id="s-freeze"></small></span><button class="sw" role="switch" data-f="freeze" aria-label="Saati durdur"></button></div>
+<div class="row"><span><b>Hava değişsin</b><small id="s-season"></small></span><button class="sw" role="switch" data-f="season" aria-label="Hava değişsin"></button></div>
+<div class="row"><span><b>Vinyet yok</b><small>Ekranın kenarları kararmaz</small></span><button class="sw" role="switch" data-f="vig" aria-label="Vinyet yok"></button></div>
+<div class="row"><span><b>Bulanıklık yok</b><small>Uzaklar bulanıklaşmaz</small></span><button class="sw" role="switch" data-f="dof" aria-label="Bulanıklık yok"></button></div>
+<div class="row"><span><b>Işık parlaması yok</b><small>Güneş ve ışıklar mercekte parlamaz</small></span><button class="sw" role="switch" data-f="flare" aria-label="Işık parlaması yok"></button></div>
+</main><script>
+const $=i=>document.getElementById(i),sw=[...document.querySelectorAll(".sw")];let S={},busy=0,keys=0;
+const f=n=>Number(n).toLocaleString("tr-TR");
+function show(note){const ok=S.ready;$("msg").textContent=note||S.msg;$("msg").className=ok?"":"bad";
+sw.forEach(b=>{b.setAttribute("aria-checked",!!S[b.dataset.f]);b.disabled=busy});["heal","police","up","down","time","cash"].forEach(i=>$(i).disabled=busy||!ok);const seek=S.scan>=0;$("police").disabled=busy||!ok||seek;
+$("s-police").textContent=seek?"Takip kayıtları aranıyor…":S.heat?`${S.heat} takip kaydı silindi`:"6 yıldızı ve peşini bırakmayan polisi siler";
+$("cash").disabled=busy||!ok||S.cash<0&&!S.empty||S.fill;
+$("s-cash").textContent=S.cash>=0?`Oynadığın karakterin cebinde ${f(S.cash)} $`:S.fill?"Bekliyor: ilk para girince 20.000 $ olacak":S.empty?"Cebi boş. Bas, sonra oyunda biraz para al":"Cep okunamadı";
+$("s-money").textContent=S.money?S.cash<0?S.empty?"Açık, cebi boş":"Açık, cep okunamadı":`Açık${S.walfix?`, ${f(S.walfix)} kez geri kondu`:""}`:"Kapalı";
+$("s-god").textContent=S.god?(S.god_live==1?S.hp2_max?"Açık, iki karaktere de uygulandı":"Açık, karaktere uygulandı":"Açık, karakter bekleniyor"):"Kapalı";
+const hp=(a,b)=>`${f(Math.round(a))} / ${f(Math.round(b))}`;$("s-health").textContent=S.hp_max?`Can ${hp(S.hp,S.hp_max)}${S.hp2_max?`, diğer karakter ${hp(S.hp2,S.hp2_max)}`:""}`:"Can okunamıyor";
+$("s-ammo").textContent=S.ammo_live?"Açık, karaktere uygulandı":"Mermi normal azalır";
+$("s-flip").textContent=!S.flip?"Kapalı":S.flips?`Araban ters kalınca çevirir, ${f(S.flipok)} kez düzeltti`:"Araban ters kalınca çevirir";
+$("s-car").textContent=!S.car?"Kapalı":S.car_flag?"Son bindiğin araba ölümsüz":S.donors?"Hazır: bindiğin araba ölümsüz olacak":"Yakında aktarılacak kayıt yok, birazdan yeniden dener";
+$("s-focus").textContent=S.fo_max?`Dead Eye ${f(Math.round(S.fo))} / ${f(Math.round(S.fo_max))}`:"";
+$("s-stamina").textContent=S.st_max?`Kondisyon ${f(Math.round(S.st))} / ${f(Math.round(S.st_max))}`:"";
+$("s-wanted").textContent=`${S.stars||0} yıldız${S.wanted?", arama da siliniyor":""}`;
+const tier=i=>{const v=(S.score||[])[i],t=(S.tstate||[])[i];return v===undefined||v>100?"okunamıyor":t==3?"Irredeemable":(v>-11?"Professional":v>-41?"Hardened":v>-71?"Violent":"Psycho")+` (${f(Math.round(v))})`};
+$("s-profile").textContent=`Jason ${tier(0)}, Lucia ${tier(1)}${S.profile?", böyle kalıyor":""}`;
+const c=S.clock||[-1,0];$("s-clock").textContent=c[0]<0?"Saat okunamıyor":`Oyunda saat ${String(c[0]).padStart(2,"0")}:${String(c[1]).padStart(2,"0")}`;
+$("s-go").textContent=S.go[0]?"Işınlanıyor, zemin yükleniyor":S.go[3]?"Zemin yüklenmedi, eski yerine döndün":!S.in_car?"Yalnızca arabadayken çalışır":S.mark?"Haritada işaret var":"Haritaya işaret koy ya da bir yer kaydet";$("mark").disabled=!S.mark||!S.in_car;$("spotgo").disabled=!S.spot||!S.in_car;$("back").disabled=!S.back||!S.in_car;
+$("s-clip").textContent=S.clip?"Açık. Duvarlardan geçersin, kapatınca araba düşer":S.in_car?"Arabayla uçar, duvarlardan geçer":"Yalnızca arabadayken çalışır";$("keys").hidden=!S.clip;if(!S.clip)keys=0;document.querySelector('[data-f=clip]').disabled=busy||!S.clip&&!S.in_car;$("s-mandy").textContent=S.mandy?!S.worn?"Açık. Lucia'ya geçince devam eder":S.worn>25&&S.head>1?"Açık, Mandy üstünde":S.near?"Hazır: şimdi Lucia'nın kıyafetini değiştir":"Yüzü yükleniyor. Sokakta biraz bekle, hazır olunca burada yazar":S.mix?`Kapalı. Kayıtta Mandy'den ${S.mix} parça kalmış`:S.worn>5?"Kapalı. Kıyafeti değiştir, Lucia geri gelir":"Kapalı";$("lucia").hidden=!!S.mandy||!S.mix;$("lucia").disabled=busy||!ok;
+$("s-season").textContent=S.season?`Hava oyundaki aya göre değişir (şu an ${["kış","ilkbahar","yaz","sonbahar"][S.season_now]||"?"})`:"Hava hikâyenin sabitlediği mevsimde";$("s-freeze").textContent=S.freeze?"Oyunun saati duruyor":"Saat normal ilerliyor"}
+async function go(u,post,note){if(post){busy=1;show(note)}try{const r=await fetch(u,post?{method:"POST",headers:{"X-Trainer":"1"}}:{});S=await r.json();busy=0;
+show(post&&S.res<0?"Yapılamadı, hiçbir şey yazılmadı":"")}
+catch(e){busy=0;$("msg").textContent="Trainer yanıt vermiyor";$("msg").className="bad"}}
+const key=()=>fetch(`/api/clip/key/${keys}`,{method:"POST",headers:{"X-Trainer":"1"}}).catch(()=>{});
+document.querySelectorAll("#keys button").forEach(b=>{const k=+b.dataset.k,up=()=>{b.classList.remove("down");if(keys&k){keys&=~k;key()}};b.onpointerdown=e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId)}catch(_){}b.classList.add("down");keys|=k;key()};b.onpointerup=b.onpointercancel=b.onlostpointercapture=up;b.oncontextmenu=e=>e.preventDefault()});
+setInterval(()=>{if(keys&&S.clip)key()},150);
+sw.forEach(b=>b.onclick=()=>go(`/api/${b.dataset.f}/${S[b.dataset.f]?0:1}`,1));
+$("heal").onclick=()=>go("/api/heal",1);$("lucia").onclick=()=>go("/api/mandy/0",1);$("mark").onclick=()=>go("/api/mark",1);$("spot").onclick=()=>go("/api/spot",1);$("spotgo").onclick=()=>go("/api/spotgo",1);$("back").onclick=()=>go("/api/back",1);$("police").onclick=()=>go("/api/police",1);$("cash").onclick=()=>go("/api/cash",1);$("up").onclick=()=>go("/api/star/up",1);$("down").onclick=()=>go("/api/star/down",1);
+for(let h=0;h<24;h++){const o=document.createElement("option");o.value=String(h).padStart(2,"0");o.textContent=o.value+":00";o.selected=h==12;$("hour").append(o)}
+$("time").onclick=()=>go(`/api/time/${$("hour").value}`,1);
+go("/api/state");setInterval(()=>busy||document.hidden||go("/api/state"),2000);
+</script></body></html>
