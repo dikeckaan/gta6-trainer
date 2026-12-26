@@ -149,8 +149,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Bozuk yüzün nedeni: kafanın iki parçası (0xDA41B1AE yer 0x378AD10C, 0x9342C964 yer 0xEA24B45E, grup 0x918BB8A2) parça kataloğunda (0x102F3.....-0x102F9..... arası, {parça, tür, ...}) yüklü değildi;
   oyun katalogda olmayan parçayı listeden atıyor. Yakında Mandy görünümlü bir yaya olunca (`/api/key`) oyun kafayı kataloğa yüklüyor, anahtarlar geri alındıktan 18 sn sonra hâlâ duruyordu.
   Bu sırada kıyafet değişince kafa da geldi: 38 parçanın 35'i Mandy, iki kafa parçası üstünde; yaya türleri (109) geri alındı. Oyuncu: "yüz geldi".
-- Trainer'da (`mandy_step`): Mandy açık, Lucia oynanıyor ve kafa üstünde değilse 2600-2899 arasındaki yüklü olmayan kadın yaya türlerine Mandy'nin anahtarı verilir (saniyede birkaç yüz, 8'er 8'er); biri kafayı
-  giyince sayfada "Hazır" yazar. Kafa Lucia'ya geçtikten 5 sn sonra, anahtar kapanınca, Jason'a geçince ya da trainer değişince hepsi geri alınır (17 sınama Mac'te; oyunda 119 tür çevrilip geri alındı).
+- Trainer'da (`mandy_step`): Mandy açık, Lucia oynanıyor ve kafa üstünde değilse 2600-2899 arasındaki yüklü olmayan kadın yaya türlerine (120 kadar) Mandy'nin anahtarı verilir. Yakında **bir** kadın kafayı giyince
+  sayfada "Hazır" yazar ve bütün türler hemen geri alınır, yoksa sokak Mandy dolar. Kafa 2 dakikada Lucia'ya geçmezse bırakılır (`tired`), anahtar kapatılıp açılınca yeniden denenir. Yeni akış Mac'te sınandı, oyunda yüz bu yolla henüz yüklenmedi.
+- Türlerin kendi anahtarı oyunda başka yerde yok (394 anahtara bakıldı, kural bulunamadı), yalnız oyun yeniden açılınca gelir. Bu yüzden değiştirmeden önce `/data/gta6-trainer-walk.bin` dosyasına yazılır; aniden kapanan
+  trainer'ın bıraktığını sonraki geri alır. 26 Aralık 22:50'de trainer sınama için öldürüldü, 82 tür Mandy kaldı ("her yerde mandy oluyor"); onlara diğer 52 türün anahtarları bu dosyayla dağıtıldı, 0 kaldı.
   Kayıt yüklenip liste Lucia'ya dönerse açık anahtar listeyi yeniden yazar. Kafanın trainer'la kendiliğinden gelmesi oyunda henüz görülmedi. `/api/key` ve `/api/kit` kaldırıldı.
 - `mix` = listedeki yalnızca Mandy'ye ait parça sayısı. "Lucia'yı getir" düğmesi (`/api/mandy/0`) `mix` varken temel listeyi Lucia'nınkine çevirir, kıyafet değişince geçerli olur; oyunda denenmedi, mantığı Mac'te sınandı.
   Karışık liste yedeğin üstüne yazılmaz. Yedek: konsolda `/data/gta6-trainer-lucia-base.bin`, burada `lucia-base.json`, ayrıca trainer'ın içinde (`LUCIA`).
