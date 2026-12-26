@@ -176,6 +176,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
 - `/api/drain`: depoyu sıfıra indirir ve `fuel`i kapatır, göstergeyi denemek için (ilk hâli %5 bırakıyordu; %4'te oyun "benzin az" dedi). Oyunda görüldü: %100 -> %99,6 olunca yeniden %100; boşaltınca %5'te kaldı ve sürerken 9 saniyede %4,6'ya indi.
 
+## Otomatik sürüm
+
+`main`'e her push GitHub'da yeni bir sürüm çıkarır (`.github/workflows/surum.yml`): numara bir artar, `gta6-trainer.elf` ve son sürümden beri kayıt başlıkları eklenir. ELF orada derlenmez, depodaki yayımlanır; kaynak ELF'ten yeniyse iş hata verir. Atlamak için kayıt iletisine `[skip ci]` yazılır. Yerelde görmek için: `DENE=1 sh .github/surum.sh`.
+
 ## Nitro takma (2026-12-27)
 
 - `/api/nitfit`: oyuncunun arabasında 0x12 parçasının +0xA8'i (kapasite) 0 ise +0xA4 ve +0xA8'e birlikte 1,0 yazar (oyunun kendi işlevleri de bunları yazıyor: letilav0/VISE, MIT). Yalnız bununla depo %100 göründü ama oyunda tuşa basınca ateşlenmedi.

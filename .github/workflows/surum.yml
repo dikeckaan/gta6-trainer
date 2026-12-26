@@ -1,0 +1,21 @@
+# main'e her push yeni bir sürüm çıkarır: v1.0, v1.1, v1.2 ... Atlamak için commit iletisine [skip ci] yaz.
+name: Sürüm
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: surum
+  cancel-in-progress: false
+jobs:
+  surum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: sh .github/surum.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
