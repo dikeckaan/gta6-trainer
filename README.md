@@ -174,6 +174,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   vermiyorsa yazmaz, bekler. Geri getirmesi Mac'te sınandı, oyunda seviye kendiliğinden değişirken görülmedi.
 - `/api/fuel/1|0`: arabanın 0x12 parçası (vt 0xA1DED60) +0xC4 depo sayısı, +0xC8 deponun adresi (parçanın içinde, +0xD0), depo başına 0x14 bayt: kapasite, seviye, en az seviye. Düzen letilav0/VISE `docs/re-deep`
   belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
+- `/api/drain`: depoyu %5'e indirir ve `fuel`i kapatır, göstergeyi denemek için. Oyunda görüldü: %100 -> %99,6 olunca yeniden %100; boşaltınca %5'te kaldı ve sürerken 9 saniyede %4,6'ya indi.
 
 ## Takip cihazını sök (2026-12-27)
 
@@ -181,6 +182,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Takip cihazları: basic 8BC8BE8D, integrated 3A402C7E, advanced BCD8A25F, military 6CFDDD3E, adı bilinmeyen 2147F71C. Oyun "tracker" yuvasındaki parçayı bu listeyi gezerek arıyor (letilav0/VISE `docs/re-deep`, MIT; adlar Kerosene'in araç notlarından, MIT).
   Çevredeki 291 arabanın 90'ında vardı, 21'i advanced. Kayıtta takipli arabaları ötekilerden ayıran başka bir bit yok.
 - `/api/track/1|0`: oyuncunun bindiği arabada takip girdisinin yerine yanındaki, görünümü olmayan parçanın adresi yazılır. Liste uzunluğu ve sırası değişmez. Uygun komşu yoksa dokunmaz ("sökülemedi"). Kapatmak sökülen cihazı geri takmaz.
+  Oyunda görüldü: gelişmiş takip cihazlı arabaya binince söküldü ve araç bilgisinde tracker "none" oldu. Polisin yeri bulup bulamadığı denenmedi.
   JSON: `trk` takılı olan (0 yok, 1-5, -1 arabada değil), `trkoff` bu arabadan sökülen.
 
 ## Son açılanları hatırla (2026-12-26)
