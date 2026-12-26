@@ -53,7 +53,7 @@ Trainer, 60 m'den uzaktaki ve değeri 0 ya da 4 olan bir kaydı binilen arabaya 
 - Takla düzeltme: aracın esas duruşu gövde +0x40 -> e, +0x50 sağ, +0x60 ön, +0x70 yukarı, +0x80 yer. Öbür kopyalar buradan yazılıyor.
   Boş bir araçta yere yazmanın işe yaradığı ölçüldü; döndürme hesabı tiptest.c ile sınandı (yaklaşık 200 bin duruş, 0 hata).
   Bu haliyle oyunda bir arabayı düzelttiği HENÜZ görülmedi.
-- Göçükler ve sola çekme çözülmedi, lambalar çözüldü (en alttaki "Araba tamiri" bölümü). Tür 0x9 +0x18 bit 0x200 "kırık lamba var" demek; tür 0x0 +0x338..+0x350 çarpmada ve tamirde değişmedi.
+- Göçükler ve sola çekme çözülmedi (denenenler en alttaki "Araba tamiri" bölümünde). Tür 0x9 +0x18 bit 0x200 "kırık parça var" demek, yazınca görüntü değişmiyor; tür 0x0 +0x338..+0x350 çarpmada ve tamirde değişmedi.
 - /api/roll, /api/rollo, /api/look yalnız deneme içindir.
 
 Bitmeyen cooldown (2026-12-25, ilk düğme sürümünde yine takıldı, son sürümde şikâyet yok): yıldızı sıfırlayınca oyun 0x4A bileşeninde yaklaşık 35 dakikalık bir arama başlatıyor.
@@ -162,14 +162,12 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - API: `nitro2`, `nitro5`, `nitro10` /1 ve /0, aynı anda biri açık olur. `nitro/1` son seçilen boyla açar.
 - Karıştırma: 0x18 parçasındaki +0x14 nitro değil, araba dururken de artıyor. 0x12 +0xD4 yavaşça azalan ayrı bir değer, benzin olabilir (denenmedi).
 
-## Araba tamiri: lambalar ve tamirhane (2026-12-26)
+## Araba tamiri: tamirhaneye ışınlanma (2026-12-26)
 
-Üç kayıtla bulundu: boyahanede iki tamir ve arada bilerek çarpma. İki tamirde ortak değişenler tamirdir; renk ve plaka (0x1E +0x508) ayrı işler.
+Üç kayıtla araştırıldı: boyahanede iki tamir ve arada bilerek çarpma. İki tamirde ortak değişenler tamirdir; renk ve plaka (0x1E +0x508) ayrı işler.
 
-- Lambalar (büyük ihtimalle, gözle doğrulanmadı): arabanın 0x9 parçası (vt 0xA26C658). +0x30..+0x3D 14 lambanın hasarı (bayt, 0 sağlam), +0x44 sağlam olanların maskesi (hepsi 0x3FFF), +0x40 arabada olan ve çalışanlar, +0x18 bit 0x200 kırık var. 200 arabanın 200'ünde tuttu.
-- `lamps` hepsini onarır, `lamps/0` olanların hepsini kırar. İkisi de yazıldığı gibi kaldı (10 sn izlendi).
-- Boyahane lambaları her seferinde onarmıyor: iki kayıttan birinde kırık kaldılar.
+- `shop`: bilinen iki boyahaneden yakın olanın önüne ışınlar (154,1 298,5 2,5 ve 1819,2 919,1 3,3). Oyunda henüz denenmedi. Göçükleri düzelten tek yol boyahane.
 - Ezik oranı: hasar kaydı (vt 0x9F3B780) +0x2A4, darbeden sonra 30 saniyede bir ölçülür. Yalnız gösterge: 0 yazılınca sonraki darbede aynen 0,4885'e döndü, göçükler ekranda kaldı.
 - Göçüğün şekli arabanın parçalarında ve onların gösterdiği kayıtlarda (üç adım, ilk 1 KB) bulunamadı. Büyük ihtimalle yalnız ekran kartına açık bellekte (0xFB…, 3,9 GB, korumasında okuma yok).
-- `shop`: bilinen iki boyahaneden yakın olanın önüne ışınlar (154,1 298,5 2,5 ve 1819,2 919,1 3,3). Oyunda henüz denenmedi.
+- Yazınca görüntüyü DEĞİŞTİRMEYEN kırık listesi: arabanın 0x9 parçası (vt 0xA26C658), +0x30..+0x3D 14 parçanın hasarı (bayt), +0x44 sağlam olanların maskesi (hepsi 0x3FFF), +0x40 olan ve sağlam olanlar, +0x18 bit 0x200 kırık var. 200 arabada tuttu, belki camlar. Dakikalarca 5 saniyede bir onarılıp kırıldı, değerler tuttu ama oyuncu ekranda hiçbir değişiklik görmedi; düğmeleri kaldırıldı.
 - Karıştırma: 0x11 parçasının yeniden oluşması ve 0x28 listesindeki bayt tamirle ilgili değil, ikinci tamirde değişmediler.
