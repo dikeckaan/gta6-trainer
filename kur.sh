@@ -5,7 +5,7 @@ python3 -I fw.py gta6-trainer.elf | grep -q '14.42 \[.*0x1442' || { echo "ELF 14
 ON=$(curl -s -m 6 $P:6171/api/state | python3 -I -c 'import json,sys
 try: d=json.load(sys.stdin)
 except ValueError: sys.exit()
-print(" ".join(k for k in ("god","health","ammo","car","flip","focus","stamina","wanted","profile","freeze","money","season","vig","dof","flare","mandy") if d.get(k)==1))')
+print(" ".join(k for k in ("god","health","ammo","car","flip","focus","stamina","wanted","profile","freeze","money","season","vig","dof","flare","mandy","naked") if d.get(k)==1))')
 curl -s -f -m 40 -H "$H" -H 'Content-Type: application/octet-stream' --data-binary @gta6-trainer.elf "$P:8084/manage:upload?filename=gta6-trainer.elf&mode=replace" || { echo "yuklenemedi, Payload Manager acik mi?"; exit 1; }; echo
 curl -s -m 6 -X POST -H 'X-Trainer: 1' $P:6171/api/swap >/dev/null; sleep 1
 curl -s -m 20 -X POST -H "$H" "$P:8084/loadpayload:/data/pldmgr/payloads/local/gta6-trainer/gta6-trainer.elf"; echo
