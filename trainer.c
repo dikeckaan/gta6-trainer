@@ -1280,18 +1280,23 @@ static void mandy_step(void) {
 }
 static void walk_end(void) { g_call = on_mandy = 0; for (int i = 0; i < 100 && g_nwalk; i++) { walk_step(200); if (g_nwalk) usleep(5000); } }
 /* Kiyafetsiz (no clothing): what a character wears is a list of parts {part, library} in component 7 (+0x160 how many,
- * +0x168 blocks of 3 pointers; each pointer 0x18 bytes: part, library, library, place, set name, flags). The game copies
- * BASE (0x8B4B1299, face/hair/body, no clothes) first and adds the clothes at the end. Hiding the clothes is cutting the
- * list at the end of the base part, and giving the set the worn list came from (the set name inside the items) the same
- * new count so a rebuild stays without clothes. Both old counts are put back on off, quit and swap. */
+ * +0x168 blocks; each block is 0x80 bytes: 8 bytes then 3 slots of 40 bytes; slot = {item ptr, 0, 3 more ptrs}; item is
+ * 0x18 bytes: part, library, library, place, set name, flags). The game copies BASE (0x8B4B1299, face/hair/body, no
+ * clothes) and adds the clothes somewhere in the list (observed at the front and at the end). The clothes are the worn
+ * parts that are not in BASE; hiding them compacts the remaining slots to the front and lowers the count. The original
+ * slots and the count are kept and put back on off, quit and swap. A list that does not look like the same character's
+ * base list with a few clothes (e.g. a half Mandy / half Lucia list) is left alone. */
 #define K_WORN 7u
 #define NAKED_SETS (4u + 0x80u * 192u)
+#define NAKED_SLOT 40u
+#define NAKED_BLKS ((NAKED_MAX + 2) / 3)
 static int on_naked;
 static uint8_t g_nsets[NAKED_SETS];
-static struct { uint64_t ped, comp, set; uint32_t id, n0, k, set0, sname; int ok; } g_nk;
+static uint8_t g_nblk[NAKED_BLKS][0x80];
+static uint32_t g_nb[NAKED_MAX][2], g_nw[NAKED_MAX][2], g_nwp[NAKED_MAX];
+static struct { uint64_t ped, comp; uint32_t id, n0, k; int ok; uint8_t old[NAKED_MAX * NAKED_SLOT]; } g_nk;
 static int naked(int want);
 static void naked_step(void);
-static uint64_t naked_rec(unsigned i) { return g_base + VA_SETS + 4 + 0x80ull * i; }
 static int naked_sets(void) {
     uint32_t n; if (rd(g_base + VA_SETS, g_nsets, sizeof g_nsets)) return -1;
     memcpy(&n, g_nsets, 4); return n == 192 ? 0 : -1;
@@ -1306,18 +1311,6 @@ static int naked_base(uint32_t (*b)[2], uint32_t *nb) { /* the base list without
     }
     return -1;
 }
-static int naked_scan(uint64_t c, uint32_t n, const uint32_t (*b)[2], uint32_t nb, uint32_t *kp, uint32_t *sname) {
-    uint64_t g[(NAKED_MAX + 2) / 3]; uint32_t i, w[NAKED_MAX][2], s = 0;
-    if (n < 1 || n > NAKED_MAX || rd(c + 0x168, g, 8u * ((n + 2) / 3))) return -1;
-    for (i = 0; i < n; i++) {
-        uint64_t it; uint8_t e[0x18]; uint32_t q[6];
-        if (!heap(g[i / 3], 0x80) || rd(g[i / 3] + 8 + 40 * (i % 3), &it, 8) || !heap(it, 0x18) || rd(it, e, sizeof e)) return -1;
-        memcpy(q, e, sizeof q); w[i][0] = q[0]; w[i][1] = q[1];
-        if (!i) s = q[4]; else if (q[4] != s) return -1;
-    }
-    if (!s || naked_cut(n, w, b, nb, kp)) return -1;
-    *sname = s; return 0;
-}
 static int naked_comp_ok(uint64_t c, uint64_t ped) {
     uint64_t h[2]; return c && heap(c, 0x200) && !rd(c, h, 16) && h[0] == g_base + VT_WORN && (h[1] & ~15ull) == ped;
 }
@@ -1331,47 +1324,56 @@ static int naked_pt_write(uint64_t a, const void *v, size_t n) { /* for a compon
     if (g_rc) { g_fail++; return -1; }
     g_writes++; return rd(a, back, n) || memcmp(back, v, n) ? 1 : 0;
 }
-static int naked_set_count(uint64_t a, uint32_t v) {
-    uint8_t line[64]; uint32_t back; uint64_t o;
-    if (a < g_base + VA_SETS + 4) return -1;
-    o = a - g_base - (VA_SETS + 4);
-    if (o >= 0x80 * 192 || o % 0x80 != 0x4C || v > NAKED_MAX) return -1;
-    for (int i = 0; i < 4; i++) {
-        if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
-        if ((g_rc = ptwalk_write_checked((uint32_t)g_pid, a, &v, 4, line)) != 9) break;
-    }
-    if (g_rc) { g_fail++; return -1; }
-    g_writes++; return rd(a, &back, 4) || back != v ? -1 : 0;
+static int naked_wr(uint64_t a, const void *v, size_t n, uint64_t ped) {
+    return same_player() && ped == g_p.ped ? wr(a, v, n) : naked_pt_write(a, v, n);
+}
+static int naked_slot_write(const uint64_t *blks, uint32_t slot, const uint8_t *src, uint64_t ped) {
+    uint64_t dst = blks[slot / 3] + 8 + NAKED_SLOT * (slot % 3);
+    for (unsigned t = 0; t < NAKED_SLOT; t += 8) if (naked_wr(dst + t, src + t, 8, ped) < 0) return -1;
+    return 0;
 }
 static int naked_apply(void) {
-    uint32_t b[NAKED_MAX][2], nb, k, sname, n, sc = 0; uint64_t c, l = 0, srec = 0;
-    static uint32_t sl[NAKED_MAX][2];
+    uint64_t c, blks[NAKED_BLKS]; uint32_t n, nb, k, sname = 0; uint8_t keep[NAKED_MAX];
     if (player() || !(c = component(g_p.ped, g_p.id, K_WORN, VT_WORN, 0x200)) || rd(c + 0x160, &n, 4) || n < 1 || n > NAKED_MAX) return -1;
-    if (naked_sets() || naked_base(b, &nb) || naked_scan(c, n, b, nb, &k, &sname) || sname == BASE) return -1;
-    for (unsigned i = 0; i < 192; i++) {
-        const uint8_t *q = g_nsets + 4 + 0x80 * i; uint32_t h, cc[2]; uint64_t ll;
-        memcpy(&h, q + 0x10, 4); if (h != sname || q[0x7A] != 1) continue;
-        memcpy(cc, q + 0x48, 8); memcpy(&ll, q + 0x50, 8);
-        if (cc[1] != n || !heap(ll, 8ull * n)) return -1;
-        srec = naked_rec(i); sc = cc[1]; l = ll; break;
+    if (naked_sets() || naked_base(g_nb, &nb) || rd(c + 0x168, blks, 8u * ((n + 2) / 3))) return -1;
+    for (uint32_t bi = 0; bi < (n + 2) / 3; bi++) if (!heap(blks[bi], 0x80) || rd(blks[bi], g_nblk[bi], 0x80)) return -1;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t it; uint8_t e[0x18]; uint32_t q[6]; memcpy(&it, g_nblk[i / 3] + 8 + NAKED_SLOT * (i % 3), 8);
+        if (!heap(it, 0x18) || rd(it, e, sizeof e)) return -1;
+        memcpy(q, e, sizeof q); g_nw[i][0] = q[0]; g_nw[i][1] = q[1]; g_nwp[i] = q[3];
+        if (!i) sname = q[4]; else if (q[4] != sname) return -1;
     }
-    if (!srec || rd(l, sl, 8ull * n)) return -1;
-    { uint32_t sk; if (naked_cut(n, sl, b, nb, &sk) || sk != k) return -1; } /* the same layout is what the game built the worn list from */
+    if (!sname || naked_plan(n, (const uint32_t (*)[2])g_nw, g_nwp, (const uint32_t (*)[2])g_nb, nb, keep, &k)) return -1;
     memset(&g_nk, 0, sizeof g_nk);
-    g_nk.ped = g_p.ped; g_nk.id = g_p.id; g_nk.comp = c; g_nk.n0 = n; g_nk.k = k; g_nk.set = srec; g_nk.set0 = sc; g_nk.sname = sname;
-    if (k == n) { g_nk.ok = 0; return 0; } /* already no clothes */
-    if (wr(c + 0x160, &k, 4) < 0) { memset(&g_nk, 0, sizeof g_nk); return -1; }
-    if (naked_set_count(srec + 0x4C, k)) { wr(c + 0x160, &n, 4); memset(&g_nk, 0, sizeof g_nk); return -1; }
+    g_nk.ped = g_p.ped; g_nk.id = g_p.id; g_nk.comp = c; g_nk.n0 = n; g_nk.k = k;
+    if (k == n) { g_nk.ok = 0; return 0; } /* already no clothes: nothing written */
+    for (uint32_t j = 0; j < k; j++) memcpy(g_nk.old + j * NAKED_SLOT, g_nblk[j / 3] + 8 + NAKED_SLOT * (j % 3), NAKED_SLOT);
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < n && j < k; i++) {
+        if (!keep[i]) continue;
+        if (i != j && naked_slot_write(blks, j, g_nblk[i / 3] + 8 + NAKED_SLOT * (i % 3), g_p.ped)) goto undo;
+        j++;
+    }
+    if (wr(c + 0x160, &k, 4) < 0) goto undo;
     g_nk.ok = 1; return 0;
+undo:
+    for (uint32_t q = 0; q < k; q++) naked_slot_write(blks, q, g_nk.old + q * NAKED_SLOT, g_p.ped);
+    memset(&g_nk, 0, sizeof g_nk);
+    return -1;
 }
 static int naked_restore(void) {
-    int r = 0; uint32_t v, cnt, nm;
+    int r = 0; uint32_t v;
     if (!g_nk.ok) { memset(&g_nk, 0, sizeof g_nk); return 0; }
     if (naked_comp_ok(g_nk.comp, g_nk.ped) && !rd(g_nk.comp + 0x160, &v, 4) && v == g_nk.k) {
-        int w = same_player() ? wr(g_nk.comp + 0x160, &g_nk.n0, 4) : naked_pt_write(g_nk.comp + 0x160, &g_nk.n0, 4);
-        if (w < 0) r = -1;
+        uint64_t blks[NAKED_BLKS]; uint32_t nb = (g_nk.k + 2) / 3;
+        if (rd(g_nk.comp + 0x168, blks, 8u * nb)) r = -1;
+        for (uint32_t bi = 0; bi < nb && !r; bi++) if (!heap(blks[bi], 0x80) || rd(blks[bi], g_nblk[bi], 0x80)) r = -1;
+        for (uint32_t q = 0; q < g_nk.k && !r; q++) {
+            const uint8_t *cur = g_nblk[q / 3] + 8 + NAKED_SLOT * (q % 3);
+            if (memcmp(cur, g_nk.old + q * NAKED_SLOT, NAKED_SLOT) && naked_slot_write(blks, q, g_nk.old + q * NAKED_SLOT, g_nk.ped)) r = -1;
+        }
+        if (!r && naked_wr(g_nk.comp + 0x160, &g_nk.n0, 4, g_nk.ped) < 0) r = -1;
     }
-    if (g_nk.set && !rd(g_nk.set + 0x10, &nm, 4) && !rd(g_nk.set + 0x4C, &cnt, 4) && nm == g_nk.sname && cnt == g_nk.k && naked_set_count(g_nk.set + 0x4C, g_nk.set0)) r = -1;
     memset(&g_nk, 0, sizeof g_nk);
     return r;
 }
@@ -1383,18 +1385,15 @@ static int naked(int want) { /* 1 on, 0 off */
     on_naked = 1; return 0;
 }
 static void naked_step(void) {
-    static unsigned last; unsigned t = now_ms(); uint64_t c; uint32_t n, cnt;
+    static unsigned last; unsigned t = now_ms(); uint64_t c; uint32_t n;
     if (!on_naked) return;
     if (last && t - last < 1000) return;
     last = t ? t : 1;
     if (player()) return;
     if (g_nk.ped && (g_nk.ped != g_p.ped || g_nk.id != g_p.id)) naked_restore(); /* the other main character is played now */
     if (!(c = component(g_p.ped, g_p.id, K_WORN, VT_WORN, 0x200)) || rd(c + 0x160, &n, 4)) return;
-    if (g_nk.ok && g_nk.comp == c && n == g_nk.k) { /* still cut; the game may have put its set back */
-        if (!rd(g_nk.set + 0x4C, &cnt, 4) && cnt != g_nk.k) naked_set_count(g_nk.set + 0x4C, g_nk.k);
-        return;
-    }
-    naked_restore(); naked_apply();
+    if (g_nk.ok && g_nk.comp == c && n == g_nk.k) return; /* still cut */
+    naked_restore(); naked_apply(); /* clothes changed, or nothing was cut yet */
 }
 static int police(void) { int r = six(); r |= cool(31); scan_start(1); g_watch = 2; g_watch_at = now_ms(); return r < 0 ? -1 : 0; }
 static void police_again(void) { uint32_t w[2]; if (g_scan >= 0 || now_ms() - g_watch_at < 20000) return; g_watch_at = now_ms(); g_watch--; if (!player() && g_p.wanted && !rd(g_p.wanted + WANTED, w, 8) && !w[1]) { int k = g_heat; scan_start(1); g_heat = k; } }
