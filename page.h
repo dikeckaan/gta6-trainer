@@ -90,7 +90,7 @@ static const char PAGE[] =
 "function draw(m){try{show(m)}catch(e){$(\"msg\").textContent=\"Sayfada hata: \"+e.message;$(\"msg\").className=\"bad\";if(!busy)document.querySelectorAll(\"button,select\").forEach(b=>b.disabled=false)}}\n"
 "async function go(u,post,note){let r;if(post){busy=1;draw(note)}try{r=await(await fetch(u,post?{method:\"POST\",headers:{\"X-Trainer\":\"1\"},...cut(15000)}:cut(5000))).json()}\n"
 "catch(e){busy=0;draw(\"\");if(post||++miss>3){$(\"msg\").textContent=\"Trainer yanıt vermiyor, yeniden deniyor\";$(\"msg\").className=\"bad\"}return}\n"
-"S=r;busy=miss=0;draw(post&&S.res<0?\"Yapılamadı, hiçbir şey yazılmadı\":\"\")}\n"
+"S=r;busy=miss=0;draw(post&&S.res<0?\"Yapılamadı, bir daha dene\":\"\")}\n"
 "const key=()=>fetch(`/api/clip/key/${keys}`,{method:\"POST\",headers:{\"X-Trainer\":\"1\"}}).catch(()=>{});\n"
 "document.querySelectorAll(\"#keys button\").forEach(b=>{const k=+b.dataset.k,up=()=>{b.classList.remove(\"down\");if(keys&k){keys&=~k;key()}};b.onpointerdown=e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId)}catch(_){}b.classList.add(\"down\");keys|=k;key()};b.onpointerup=b.onpointercancel=b.onlostpointercapture=up;b.oncontextmenu=e=>e.preventDefault()});\n"
 "setInterval(()=>{if(keys&&S.clip)key()},150);\n"

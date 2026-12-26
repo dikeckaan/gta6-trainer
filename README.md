@@ -182,8 +182,12 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   Bu yüzden arabanın parça listesine (0x1E) dükkânın taktığı parça da konur: NITROUS_BOOST_BASIC 587B20F4 (Kerosene, MIT). Yeri, tanımı boş olan bir parçanınki: Security 7 (232BE68A), yoksa Security 5 (B2BFA7A8), yoksa Factory Wheel Layout 15 (785D7AF9). Sona eklenmez, +0x280 dizisinde yer yok. **Oyuncu denedi: bu ikisi yetmiyor, tuşa basınca ateşlenmedi.**
 - Üçüncü yer, 0x1E parçasındaki +0x260: 160 bitlik işaretler. Her zaman listedeki parçaların +0x58'deki kendi bitlerinin toplamı (90 arabanın 90'ında, listesine buradan dokunulan araba dışında). Nitro 18 ve 54. bit, takip cihazı 114. bit. Liste değişince `traits()` bunu yeniden yazar; takip cihazı sökülünce de. `nitfit` ancak liste ve bitler birlikte tamamsa 1 olur.
 - `wr()` bir seferde en çok 8 bayt yazar, daha uzunu sessizce -1 döner: bitler dörder bayt yazılır.
-- Üçü birlikteyken kayıtlar oyunun kendi parçalarıyla aynı düzende. **Bu hâliyle ateşlendiği henüz oyunda görülmedi.**
-  JSON `nitfit`: 1 değerler ve parça tamam, 0 eksik, -1 arabada değil ya da takılamaz.
+- Üçü birlikteyken de ateşlenmedi. Eksik olan, dükkân bir arabaya nitro takarken öncesi ve sonrası kaydedilerek bulundu: motor ayarı (0x12 parçası +0x108'in gösterdiği kayıt, vt 0xA20E630). +0x58 depo 0 → 1, +0x5C yanma süresi 0 → 3 saniye, +0x60 dolma süresi 0 → 30 saniye. Süre 0 iken oyun hızı 1/0 hesaplıyor (0x0C +0xA0'daki 06FEB9D9 kaydı, +0x0C sonsuz) ve tuş bir şey yapmıyor.
+- Bu kayıt aynı motoru kullanan arabalarda ortak. Dükkân arabaya özel bir kopya çıkarıyor, `nitro_tune()` ise ortak kaydın üstüne yazıyor: oyun kapanana kadar aynı motorlu başka arabalar da nitrolu gelebilir.
+- Dükkân ayrıca 587B20F4'ü 0x1E +0x368'deki ad listesine ekliyor (sayı +0x35C). `nitro_layer()` aynısını yapar; ateşleme için gerekli olduğu gösterilmedi.
+- **2026-12-27'de oyunda görüldü:** tuşla takılan nitro ateşlendi, itiş 0,50, 10 kat depoyla yaklaşık 30 saniye yandı.
+- `wr()` 64 baytlık satırı aşan yazmayı ikiye böler. Önceden böyle bir yazma reddediliyordu ve bazı arabalarda takma yarıda kalıyordu.
+  JSON `nitfit`: 1 değerler, parça, işaretler ve motor ayarı tamam, 0 eksik, -1 arabada değil ya da takılamaz.
 - Parça tanımları adından bulunur: 0xCB80940'taki katalog (vt 0xA078970), +0x14 sayı (52.783), +0x18 tanımların 32 bitlik adresleri, ada göre sıralı.
 - Sayfa: isteklerin süre sınırı var (bakış 5 s, düğme 15 s) ve "Trainer yanıt vermiyor" ancak art arda dört bakış boşa çıkınca yazılır. Yeni sürüm kurulurken geçen birkaç saniyede çıkıyordu.
 

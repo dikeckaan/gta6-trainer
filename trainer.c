@@ -191,8 +191,9 @@ static int g_rc; /* why the last write was refused */
 /* the second character: still the same entity in the same slot of the pool */
 static int same_other(void) { uint32_t id; return g_q.ped && !rd(g_q.ped + 0x9C, &id, 4) && id == g_q.id; }
 static int wr(uint64_t a, const void *v, size_t n) {
-    uint8_t back[8], line[64];
-    if (n > sizeof back || !heap(a & ~63ull, 64) || !same_player()) { g_rc = 100; g_fail++; return -1; }
+    uint8_t back[8], line[64]; size_t in = 64 - (a & 63); /* what is left of the line: a checked write stays in one */
+    if (n > sizeof back || !heap(a & ~63ull, 64) || (n > in && !heap((a & ~63ull) + 64, 64)) || !same_player()) { g_rc = 100; g_fail++; return -1; }
+    if (n > in) { int x = wr(a, v, in), y = x < 0 ? -1 : wr(a + in, (const uint8_t *)v + in, n - in); return y < 0 ? -1 : x | y; }
     for (int i = 0; i < 4; i++) { /* the line can change between the two reads: try again */
         if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
         g_rc = ptwalk_write_checked((uint32_t)g_pid, a, v, n, line);
@@ -1035,12 +1036,44 @@ static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list and 
     }
     return -1;
 }
+/* Up to 16 names in the record itself at +0x368 (count +0x35C); the shop adds the nitro's. Not what makes it fire. */
+static int nitro_layer(uint64_t car, int put) { /* 1 it is in the names, 0 not, -1 no such list */
+    uint64_t c, at; uint32_t k[2], l[16], name = NITRO_ITEM, n;
+    if (!(c = vcomp(car, 0x1E, VT_MODS, 0x3A8)) || rd(c + 0x358, k, 8) || rd(c + 0x360, &at, 8) || rd(c + 0x368, l, sizeof l) || k[0] != 16 || !k[1] || k[1] > 16 || at != c + 0x368) return -1;
+    for (uint32_t i = 0; i < k[1]; i++) if (l[i] == name) return 1;
+    if (k[1] == 16) return -1;
+    if (!put) return 0;
+    n = k[1] + 1;
+    return wr(c + 0x368 + 4 * (uint64_t)k[1], &name, 4) < 0 || wr(c + 0x35C, &n, 4) < 0 ? -1 : 1;
+}
+/* The engine's settings (0x12 +0x108, shared by all cars with that engine): +0x58 tank, +0x5C seconds it burns, +0x60 seconds to fill. All
+ * three are 0 without nitro, and the shop gives the car a copy of its own with 1, 3 and 30. With 0 seconds the button does nothing: the game
+ * works out 1/0 for the burn (0x0C +0xA0, name 06FEB9D9, +0x0C). Written where they are; other cars with that engine can come with nitro. */
+#define VT_TUNE 0xA20E630ull
+#define VT_MOTOR 0xA1DEC20ull
+static int nitro_tune(uint64_t car, uint64_t eng, int put) { /* 1 it can burn, 0 it can not, -1 no settings to read */
+    static const float WANT[3] = {1.f, 3.f, 30.f}; uint64_t at, v, m, q; float f[3], r; uint32_t n[2], name;
+    if (rd(eng + 0x108, &at, 8) || !heap(at, 0x160) || rd(at, &v, 8) || v != g_base + VT_TUNE || rd(at + 0x58, f, sizeof f)) return -1;
+    for (int i = 0; i < 3; i++) if (!(f[i] >= 0.f && f[i] <= 1000.f)) return -1;
+    for (int i = 0; i < 3; i++) if (f[i] <= 0.f) {
+        if (!put) return 0;
+        if (wr(at + 0x58 + 4 * (uint64_t)i, &WANT[i], 4) < 0) return -1;
+        f[i] = WANT[i];
+    }
+    if (!(m = vcomp(car, 0x0C, VT_MOTOR, 0xB0)) || rd(m + 0x98, n, 8) || rd(m + 0xA0, &q, 8)) return -1;
+    if (!n[1] || n[1] > n[0] || !heap(q, 0x18) || rd(q, &name, 4) || name != 0x06FEB9D9u || rd(q + 0x0C, &r, 4) || r <= 100.f) return 1; /* not worked out yet, or right */
+    if (!put) return 0;
+    r = 1.f / f[1];
+    return wr(q + 0x0C, &r, 4) < 0 ? -1 : 1;
+}
 static int nitro_fit(int put) { /* the car the player is in: 1 has nitro, 0 has not, -1 no car or not one that can */
-    uint64_t car = 0, c; float v[2], one[2] = {1.f, 1.f}; int it;
-    if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0xB0)) || rd(c + 0xA4, v, 8) || !(v[0] >= 0.f && v[0] <= 100.f && v[1] >= 0.f && v[1] <= 100.f)) return -1;
-    if ((it = nitro_item(car, put)) < 0) return -1;
-    if (put && !(v[1] > 0.f) && (wr(c + 0xA4, one, 8) < 0 || rd(c + 0xA4, v, 8))) return -1;
-    return it && v[1] > 0.f;
+    uint64_t car = 0, c; float v[2], one = 1.f; int it, ly, tn;
+    if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0x110)) || rd(c + 0xA4, v, 8) || !(v[0] >= 0.f && v[0] <= 100.f && v[1] >= 0.f && v[1] <= 100.f)) return -1;
+    if ((ly = nitro_layer(car, 0)) < 0 || (tn = nitro_tune(car, c, 0)) < 0 || (it = nitro_item(car, put)) < 0) return -1;
+    if (put && !tn && (tn = nitro_tune(car, c, 1)) < 0) return -1; /* before the tank: the game works the burn out when it sees one */
+    if (put && !(v[1] > 0.f) && (wr(c + 0xA8, &one, 4) < 0 || wr(c + 0xA4, &one, 4) < 0 || rd(c + 0xA4, v, 8))) return -1;
+    if (put && !ly && (ly = nitro_layer(car, 1)) < 0) return -1;
+    return it && ly && tn && v[1] > 0.f;
 }
 static int nitro_size(const char *c) { /* 2/1, 5/1, 10/1: that size and on; .../0: off when it is the size in use */
     int x = atoi(c); const char *q = strchr(c, '/');
