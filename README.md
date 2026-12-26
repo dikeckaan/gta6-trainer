@@ -176,6 +176,11 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
 - `/api/drain`: depoyu sıfıra indirir ve `fuel`i kapatır, göstergeyi denemek için (ilk hâli %5 bırakıyordu; %4'te oyun "benzin az" dedi). Oyunda görüldü: %100 -> %99,6 olunca yeniden %100; boşaltınca %5'te kaldı ve sürerken 9 saniyede %4,6'ya indi.
 
+## Nitro takma (2026-12-27)
+
+- `/api/nitfit`: oyuncunun arabasında 0x12 parçasının +0xA8'i (kapasite) 0 ise +0xA4 ve +0xA8'e birlikte 1,0 yazar. Oyunun kendi "override nitrous capacity" ve "set nitrous level" işlevleri de yalnız bu iki değeri yazıyor (letilav0/VISE, MIT). Takılıysa dokunmaz. JSON `nitfit`: 1 takılı, 0 yok, -1 arabada değil.
+- Sayfa: isteklerin süre sınırı var (bakış 5 s, düğme 15 s) ve "Trainer yanıt vermiyor" ancak art arda dört bakış boşa çıkınca yazılır. Yeni sürüm kurulurken geçen birkaç saniyede çıkıyordu.
+
 ## Takip cihazını sök (2026-12-27)
 
 - Arabaya takılı parçaların listesi 0x1E parçasında (vt 0xA2E4398): +0x300 kapasite, +0x304 sayı, +0x308 parça tanımlarının adresleri (tanım vt 0xA071E60, +0x1C parçanın adının joaat'ı); +0x27C/+0x280 aynı sırada parça başına bir bayt, 0 ise görünen bir şeyi yok.
