@@ -175,6 +175,14 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - `/api/fuel/1|0`: arabanın 0x12 parçası (vt 0xA1DED60) +0xC4 depo sayısı, +0xC8 deponun adresi (parçanın içinde, +0xD0), depo başına 0x14 bayt: kapasite, seviye, en az seviye. Düzen letilav0/VISE `docs/re-deep`
   belgesinden (MIT); çevredeki 199 arabanın 198'inde tek depo, kapasite 10-450. Yarım saniyede bir seviye kapasiteye çıkarılır, başka bir şey değişmez, kapatınca benzin normal azalır.
 
+## Takip cihazını sök (2026-12-27)
+
+- Arabaya takılı parçaların listesi 0x1E parçasında (vt 0xA2E4398): +0x300 kapasite, +0x304 sayı, +0x308 parça tanımlarının adresleri (tanım vt 0xA071E60, +0x1C parçanın adının joaat'ı); +0x27C/+0x280 aynı sırada parça başına bir bayt, 0 ise görünen bir şeyi yok.
+- Takip cihazları: basic 8BC8BE8D, integrated 3A402C7E, advanced BCD8A25F, military 6CFDDD3E, adı bilinmeyen 2147F71C. Oyun "tracker" yuvasındaki parçayı bu listeyi gezerek arıyor (letilav0/VISE `docs/re-deep`, MIT; adlar Kerosene'in araç notlarından, MIT).
+  Çevredeki 291 arabanın 90'ında vardı, 21'i advanced. Kayıtta takipli arabaları ötekilerden ayıran başka bir bit yok.
+- `/api/track/1|0`: oyuncunun bindiği arabada takip girdisinin yerine yanındaki, görünümü olmayan parçanın adresi yazılır. Liste uzunluğu ve sırası değişmez. Uygun komşu yoksa dokunmaz ("sökülemedi"). Kapatmak sökülen cihazı geri takmaz.
+  JSON: `trk` takılı olan (0 yok, 1-5, -1 arabada değil), `trkoff` bu arabadan sökülen.
+
 ## Son açılanları hatırla (2026-12-26)
 
 - `/api/keep/1` ve `/0`. Ayar: konsolda `/data/gta6-trainer-ayar.bin` (açık anahtarlar bit bit, sıra `SW[]`; yenisi yalnız sona eklenir). Noclip ve Kıyafetsiz hatırlanmaz.
