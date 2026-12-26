@@ -187,6 +187,9 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Dükkân ayrıca 587B20F4'ü 0x1E +0x368'deki ad listesine ekliyor (sayı +0x35C). `nitro_layer()` aynısını yapar; ateşleme için gerekli olduğu gösterilmedi.
 - **2026-12-27'de oyunda görüldü:** tuşla takılan nitro ateşlendi, itiş 0,50, 10 kat depoyla yaklaşık 30 saniye yandı.
 - `wr()` 64 baytlık satırı aşan yazmayı ikiye böler. Önceden böyle bir yazma reddediliyordu ve bazı arabalarda takma yarıda kalıyordu.
+- **Sökme:** `/api/nitfit/0` (`/api/nitfit/1` ve `/api/nitfit` takar). Parçanın yerine takarken çıkan boş parça geri konur, dükkânın taktığı en sondaki nitroda liste bir kısaltılır. İşaretler, ad ve depo da geri alınır. Nitro yanarken sökmez. Depo 0 olunca oyun 06FEB9D9 kaydını kendisi kaldırıyor, takınca geri koyuyor.
+- Ortak motor ayarı ancak o motoru kullanan başka bir arabada nitronun adı yoksa sıfırlanır (`tune_used()`). Yalnız deposu dolu olanlar sayılmaz: ayar açıkken yeni çıkan arabalar parçasız ama dolu depoyla geliyor (2026-12-27'de 196 arabanın 14'ü).
+- Tak, sök, yeniden tak oyunda iki arabada kayıtlardan doğrulandı. Ayarın sıfırlandığı durum yalnız testte görüldü.
   JSON `nitfit`: 1 değerler, parça, işaretler ve motor ayarı tamam, 0 eksik, -1 arabada değil ya da takılamaz.
 - Parça tanımları adından bulunur: 0xCB80940'taki katalog (vt 0xA078970), +0x14 sayı (52.783), +0x18 tanımların 32 bitlik adresleri, ada göre sıralı.
 - Sayfa: isteklerin süre sınırı var (bakış 5 s, düğme 15 s) ve "Trainer yanıt vermiyor" ancak art arda dört bakış boşa çıkınca yazılır. Yeni sürüm kurulurken geçen birkaç saniyede çıkıyordu.

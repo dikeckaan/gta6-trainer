@@ -1015,8 +1015,9 @@ static uint64_t part_def(uint32_t name) {
     d = (at & ~0xFFFFFFFFull) + p;
     return !heap(d, 0x20) || rd(d, &v, 8) || v != g_base + VT_MODITEM || rd(d + 0x1C, &h, 4) || h != name ? 0 : d;
 }
+static const uint32_t SPARE[3] = {0x232BE68Au, 0xB2BFA7A8u, 0x785D7AF9u};
+static uint64_t g_fitcar, g_fitpart; /* the part the nitro took the place of, and in which car */
 static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list and counted, 0 not, -1 no list to read */
-    static const uint32_t SPARE[3] = {0x232BE68Au, 0xB2BFA7A8u, 0x785D7AF9u};
     static uint64_t l[MODS_MAX], def; static uint8_t b[MODS_MAX]; static int pid; uint64_t c, at, draw, now; uint32_t k[2], m;
     if (pid != g_pid || !def) { def = part_def(NITRO_ITEM); pid = g_pid; }
     if (!def || !(c = vcomp(car, 0x1E, VT_MODS, 0x310)) || rd(c + 0x300, k, 8) || rd(c + 0x308, &at, 8) || !k[1] || k[1] > k[0] || k[1] > MODS_MAX || !heap(at, 8 * k[1]) || rd(at, l, 8 * k[1])) return -1;
@@ -1031,7 +1032,7 @@ static int nitro_item(uint64_t car, int put) { /* 1 it is in the car's list and 
         uint64_t old = part_def(SPARE[s]);
         for (uint32_t i = 0; old && i < k[1]; i++) if (l[i] == old && !b[i]) {
             if (rd(at + 8 * i, &now, 8) || now != old || wr(at + 8 * i, &def, 8) < 0 || rd(at + 8 * i, &now, 8) || now != def) return -1;
-            l[i] = def; return traits(c, l, k[1]) ? -1 : 1;
+            g_fitcar = car; g_fitpart = old; l[i] = def; return traits(c, l, k[1]) ? -1 : 1;
         }
     }
     return -1;
@@ -1074,6 +1075,55 @@ static int nitro_fit(int put) { /* the car the player is in: 1 has nitro, 0 has 
     if (put && !(v[1] > 0.f) && (wr(c + 0xA8, &one, 4) < 0 || wr(c + 0xA4, &one, 4) < 0 || rd(c + 0xA4, v, 8))) return -1;
     if (put && !ly && (ly = nitro_layer(car, 1)) < 0) return -1;
     return it && ly && tn && v[1] > 0.f;
+}
+/* Taking it out again, ours or the shop's. The part's place goes to the one it took (or to an empty part the car has not got), and when there is
+ * none and the nitro is the last of the list, as the shop leaves it, the list gets one shorter. */
+static int nitro_item_out(uint64_t car) { /* 0 out of the list, -1 not touched */
+    static uint64_t l[MODS_MAX]; uint64_t c, at, def = part_def(NITRO_ITEM), sp = 0, now; uint32_t k[2], m, i, j, n;
+    if (!def || !(c = vcomp(car, 0x1E, VT_MODS, 0x310)) || rd(c + 0x300, k, 8) || rd(c + 0x308, &at, 8) || rd(c + 0x27C, &m, 4) || !k[1] || k[1] > k[0] || k[1] > MODS_MAX || m != k[1] || !heap(at, 8 * k[1]) || rd(at, l, 8 * k[1])) return -1;
+    for (i = 0; i < k[1] && l[i] != def; i++) ;
+    if (i == k[1]) return traits(c, l, k[1]);
+    for (int s = -1; s < 3 && !sp; s++) {
+        uint64_t d = s >= 0 ? part_def(SPARE[s]) : g_fitcar == car ? g_fitpart : 0;
+        for (j = 0; d && j < k[1] && l[j] != d; j++) ;
+        if (d && j == k[1]) sp = d;
+    }
+    if (!sp && i != k[1] - 1) return -1;
+    if (rd(at + 8 * (uint64_t)i, &now, 8) || now != def) return -1;
+    n = k[1];
+    if (sp) { if (wr(at + 8 * (uint64_t)i, &sp, 8) < 0 || rd(at + 8 * (uint64_t)i, &now, 8) || now != sp) return -1; l[i] = sp; }
+    else { n--; if (wr(c + 0x27C, &n, 4) < 0 || wr(c + 0x304, &n, 4) < 0) return -1; }
+    if (g_fitcar == car) g_fitcar = 0;
+    return traits(c, l, n);
+}
+static int nitro_layer_out(uint64_t car) {
+    uint64_t c, at; uint32_t k[2], l[16], i, n, z = 0;
+    if (!(c = vcomp(car, 0x1E, VT_MODS, 0x3A8)) || rd(c + 0x358, k, 8) || rd(c + 0x360, &at, 8) || rd(c + 0x368, l, sizeof l) || k[0] != 16 || !k[1] || k[1] > 16 || at != c + 0x368) return -1;
+    for (i = 0; i < k[1] && l[i] != NITRO_ITEM; i++) ;
+    if (i == k[1]) return 0;
+    for (n = k[1] - 1; i < n; i++) if (wr(c + 0x368 + 4 * (uint64_t)i, &l[i + 1], 4) < 0) return -1;
+    return wr(c + 0x35C, &n, 4) < 0 || wr(c + 0x368 + 4 * (uint64_t)n, &z, 4) < 0 ? -1 : 0;
+}
+static int tune_used(uint64_t at, uint64_t car) { /* a car nitro was fitted to runs on these settings (or that can not be told). A full tank alone does not count: cars made while the settings are on get one */
+    uint64_t pools, h[2], q[2], t; float cap;
+    if (rd(g_base + VA_POOLS, &pools, 8) || rd(pools + 16 * 0x12, h, 16) || (uint32_t)h[1] < 0x110) return 1;
+    for (uint32_t i = 0; i < VEHS; i++) {
+        uint64_t e = h[0] + (uint64_t)i * (uint32_t)h[1];
+        if (rd(e, q, 16)) return 1;
+        if (q[0] != g_base + VT_ENGINE || !(q[1] & ~15ull) || (q[1] & ~15ull) == car) continue;
+        if (rd(e + 0x108, &t, 8) || rd(e + 0xA8, &cap, 4)) return 1;
+        if (t == at && cap > 0.f && nitro_layer(q[1] & ~15ull, 0)) return 1;
+    }
+    return 0;
+}
+static int nitro_out(void) { /* 0 the player's car has no nitro any more, -1 no car, nothing to take out, or it is burning */
+    uint64_t car = 0, c, at, v; float z = 0.f, cap; uint32_t b;
+    if (player() || rd(g_base + CAR_PTR, &car, 8) || !car || !(c = vcomp(car, 0x12, VT_ENGINE, 0x110)) || rd(c + 0xA8, &cap, 4) || rd(c + 0xAC, &b, 4) || (b & 0xFF)) return -1;
+    if (nitro_layer(car, 0) < 0 || nitro_tune(car, c, 0) < 0 || nitro_item_out(car) || nitro_layer_out(car)) return -1;
+    if (wr(c + 0xA4, &z, 4) < 0 || wr(c + 0xA8, &z, 4) < 0) return -1;
+    if (rd(c + 0x108, &at, 8) || !heap(at, 0x160) || rd(at, &v, 8) || v != g_base + VT_TUNE || tune_used(at, car)) return 0;
+    for (int i = 0; i < 3; i++) if (wr(at + 0x58 + 4 * (uint64_t)i, &z, 4) < 0) return -1;
+    return 0;
 }
 static int nitro_size(const char *c) { /* 2/1, 5/1, 10/1: that size and on; .../0: off when it is the size in use */
     int x = atoi(c); const char *q = strchr(c, '/');
@@ -1877,7 +1927,8 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "fuel/1 ", 7)) { on_fuel = 1; fuel(1); }
     else if (!strncmp(c, "fuel/0 ", 7)) on_fuel = 0;
     else if (!strncmp(c, "drain ", 6)) { on_fuel = 0; fuel(2); res = g_tank >= 0.f && g_tank < 0.01f ? 0 : -1; }
-    else if (!strncmp(c, "nitfit ", 7)) res = nitro_fit(1) == 1 ? 0 : -1;
+    else if (!strncmp(c, "nitfit ", 7) || !strncmp(c, "nitfit/1 ", 9)) res = nitro_fit(1) == 1 ? 0 : -1;
+    else if (!strncmp(c, "nitfit/0 ", 9)) res = nitro_out();
     else if (!strncmp(c, "track/1 ", 8)) { on_track = 1; track(1); }
     else if (!strncmp(c, "track/0 ", 8)) on_track = 0;
     else if (!strncmp(c, "money/1 ", 8)) { on_money = 1; g_keep = -1; }
