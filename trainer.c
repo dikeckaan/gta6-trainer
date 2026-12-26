@@ -1058,53 +1058,104 @@ static int season(int on) {
 enum { P_DOF = 2, P_FLARE = 4 };
 static const struct { int bit; uint32_t id; float v; } PIC[] = {{P_DOF, 672, 1000.f}, {P_DOF, 673, 1.f}, {P_FLARE, 833, 0.f}};
 static const uint32_t PIC_OLD[6] = {653, 705, 706, 704, 746, 799}; /* the settings of the effect that is refilled */
+static const float PIC_OLDV[6] = {0.15f, 1.f, 1.f, 1.f, 0.f, -0.5f}; /* and what the game has there */
+#define PIC_NAME 0x674E2848u /* its name, at +0x38: the only sure sign when an earlier trainer went away and left it filled */
+#define PIC_LEFT 0x100 /* g_pic: filled, by somebody else */
 static int on_pic, g_pic, g_picn = -1; static uint64_t g_pico, g_picl; static uint8_t g_pic0[72];
 static float pic_now(uint32_t id) { float v = -1.f; return g_base && !rd(g_base + VA_TCVALS + id * 4ull, &v, 4) ? v : -1.f; }
 static int pic_find(void) {
-    static uint64_t l[8192]; uint64_t a, o[2]; uint16_t n; uint32_t e[18]; g_picn = -1;
+    static uint64_t l[8192]; uint64_t a, o[2]; uint16_t n; uint32_t e[18], name; g_picn = -1;
     if (!g_base || rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
     for (int i = 0; i < n; i++) {
-        if (!heap(l[i], 0x60) || rd(l[i], o, 16) || (uint32_t)o[0] != 6 || (o[0] >> 32) != 6 || !heap(o[1], 72) || rd(o[1], e, 72)) continue;
+        if (!heap(l[i], 0x60) || rd(l[i], o, 16) || (o[0] >> 32) != 6 || !heap(o[1], 72) || rd(l[i] + 0x38, &name, 4) || name != PIC_NAME || rd(o[1], e, 72)) continue;
         int k = 0; while (k < 6 && e[k * 3] == PIC_OLD[k]) k++;
-        if (k == 6) { g_picn = i; g_pico = l[i]; g_picl = o[1]; memcpy(g_pic0, e, 72); return 0; }
+        g_picn = i; g_pico = l[i]; g_picl = o[1]; g_pic = k == 6 && (uint32_t)o[0] == 6 ? 0 : PIC_LEFT;
+        if (g_pic) { memset(e, 0, sizeof e); for (k = 0; k < 6; k++) { e[k * 3] = PIC_OLD[k]; memcpy(&e[k * 3 + 1], &PIC_OLDV[k], 4); } }
+        memcpy(g_pic0, e, 72); return 0;
     }
     return -1;
 }
-static int pic_set(int want) { /* which of the three are wanted; 0 takes the effect off and gives it its own settings back */
-    static uint64_t base; int32_t now; const int32_t none = -1; const float one = 1.f; uint8_t w[72]; uint32_t n = 0; int r = 0;
+/* The game writes next to the slot all the time, so one write can be refused: try for a while, and believe only what is read back. */
+static int pic_slot(int32_t v) {
+    const float one = 1.f; float f; int32_t b;
+    for (int i = 0; i < 10; i++) {
+        if (i) usleep(2000);
+        if (v >= 0 && (rd(g_base + VA_TCNOW + 4, &f, 4) || memcmp(&f, &one, 4)) && wr_clock(VA_TCNOW + 4, &one, 4)) continue;
+        if (!rd(g_base + VA_TCNOW, &b, 4) && b == v) return 0;
+        wr_clock(VA_TCNOW, &v, 4); if (!rd(g_base + VA_TCNOW, &b, 4) && b == v) return 0;
+    }
+    return -1;
+}
+static int pic_set(int want) { /* which of them are wanted; 0 takes the effect off and gives it its own settings back */
+    static uint64_t base; int32_t now; uint8_t w[72]; uint32_t n = 0; int r = 0;
     if (player() || !clock_ok()) return -1; if (base != g_base) { base = g_base; g_picn = -1; g_pic = 0; }
-    if (want == g_pic && !want) return 0; if (g_picn < 0 && pic_find()) return -1;
+    if (g_picn < 0 && pic_find()) return want ? -1 : 0; if (!want && !g_pic) return 0;
     if (rd(g_base + VA_TCNOW, &now, 4) || now < -1 || now > 8192) return -1;
-    if (want == g_pic) { if (now == -1) { r = wr_clock(VA_TCNOW + 4, &one, 4); r |= wr_clock(VA_TCNOW, &g_picn, 4); } return r ? -1 : 0; }
-    if (now == g_picn && wr_clock(VA_TCNOW, &none, 4)) return -1; if (now == g_picn) usleep(60000);
+    if (want == g_pic) { if (now == -1 || now == g_picn) pic_slot(g_picn); return 0; } /* an effect of the game's own is left alone; asked again soon */
+    if (now == g_picn) { if (pic_slot(-1)) return -1; usleep(60000); now = -1; }
     memcpy(w, g_pic0, 72); if (want) { memset(w, 0, 72); for (size_t i = 0; i < sizeof PIC / sizeof PIC[0]; i++) if (want & PIC[i].bit) { memcpy(w + n * 12, &PIC[i].id, 4); memcpy(w + n * 12 + 4, &PIC[i].v, 4); n++; } }
     else n = 6;
-    for (int i = 0; i < 72; i += 8) r |= wr(g_picl + (unsigned)i, w + i, 8); r |= wr(g_pico, &n, 4); if (r) return -1;
-    g_pic = want; if (want && (now == -1 || now == g_picn)) { r = wr_clock(VA_TCNOW + 4, &one, 4); r |= wr_clock(VA_TCNOW, &g_picn, 4); }
-    return r ? -1 : 0;
+    g_pic = PIC_LEFT; /* until all of it is in; what is already right is not written again, so trying once more gets further each time */
+    for (int i = 0; i <= 72; i += 8) {
+        uint64_t a = i < 72 ? g_picl + (unsigned)i : g_pico; const void *p = i < 72 ? (const void *)(w + i) : (const void *)&n; size_t z = i < 72 ? 8 : 4; uint8_t b[8];
+        if (!rd(a, b, z) && !memcmp(b, p, z)) continue; if (wr(a, p, z)) r = -1;
+    }
+    if (r) return -1;
+    g_pic = want; if (want && now == -1) pic_slot(g_picn);
+    return 0;
 }
 /* The dark corners come from the game's own effects (some 340 of them; driving slowly uses no. 3550), and those are laid on after the one
  * above, so their strength (setting 746) is set to 0 where it is kept, and put back when switched off. 0 is what the game has on foot.
  * 747 and 748 are the size of the bright part: never touch them, with 0 only a small oval in the middle is left. */
 #define VIG_ID 746u
 static struct { uint64_t a; float v; } g_vig[1024]; static int g_nvig, on_vig;
+/* What was there is also kept in a file, for a trainer started later in the same run of the game: if this one could not clean up,
+ * the next one finds only zeros. */
+#define VIG_FILE "/data/gta6-trainer-vig.bin"
+typedef struct { uint32_t magic, pid; uint64_t base, n; } VigHead;
+static void vig_save(void) {
+    if (!g_nvig) { unlink(VIG_FILE); return; }
+    VigHead h = {0x31474956, (uint32_t)g_pid, g_base, (uint64_t)g_nvig}; int fd = open(VIG_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd < 0) return;
+    size_t z = (size_t)g_nvig * sizeof g_vig[0]; int bad = write(fd, &h, sizeof h) != (ssize_t)sizeof h || write(fd, g_vig, z) != (ssize_t)z; close(fd); if (bad) unlink(VIG_FILE);
+}
+static void vig_load(void) {
+    VigHead h; int fd = open(VIG_FILE, O_RDONLY), n = 0; g_nvig = 0; if (fd < 0) return;
+    if (read(fd, &h, sizeof h) == (ssize_t)sizeof h && h.magic == 0x31474956 && h.pid == (uint32_t)g_pid && h.base == g_base && h.n <= 1024 && read(fd, g_vig, h.n * sizeof g_vig[0]) == (ssize_t)(h.n * sizeof g_vig[0])) n = (int)h.n;
+    close(fd);
+    for (int i = 0; i < n; i++) { /* only the ones that are still a vignette and still 0 */
+        uint64_t q; uint32_t w[2]; q = g_vig[i].a; if (q < 4 || !heap(q - 4, 8) || rd(q - 4, w, 8) || w[0] != VIG_ID || w[1] || !(g_vig[i].v > 0.f && g_vig[i].v <= 100.f)) continue;
+        g_vig[g_nvig++] = g_vig[i];
+    }
+}
 static int vig_set(int on) {
-    static uint64_t base, l[8192]; static uint32_t e[512 * 3]; uint64_t a, o[2]; uint16_t n; int r = 0;
-    if (player()) return -1; if (base != g_base) { base = g_base; g_nvig = 0; }
-    if (!on) { const float none = 0.f; float v; while (g_nvig) { int k = g_nvig - 1; if (!rd(g_vig[k].a, &v, 4) && !memcmp(&v, &none, 4) && wr(g_vig[k].a, &g_vig[k].v, 4)) return -1; g_nvig--; } return 0; }
-    if (g_nvig) return 0; if (g_picn < 0) pic_find(); /* the one that is refilled above is not touched here */
-    if (rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
+    static uint64_t base, l[8192]; static uint32_t e[512 * 3]; uint64_t a, o[2]; uint16_t n; int r = 0; const float none = 0.f; static int again;
+    if (player()) return -1; if (base != g_base) { base = g_base; again = 0; vig_load(); }
+    if (!on) { /* the ones that are refused stay in the list for the next try */
+        float v; int had = g_nvig, left = 0;
+        for (int i = 0; i < had; i++) if (!rd(g_vig[i].a, &v, 4) && !memcmp(&v, &none, 4) && wr(g_vig[i].a, &g_vig[i].v, 4)) g_vig[left++] = g_vig[i];
+        g_nvig = left; if (had) vig_save(); return left ? -1 : 0;
+    }
+    if (g_nvig && !again) return 0; if (g_picn < 0) pic_find(); /* the one that is refilled above is not touched here */
+    if (!g_nvig) { if (rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
     for (int i = 0; i < n; i++) {
         if (i == g_picn || !heap(l[i], 0x60) || rd(l[i], o, 16)) continue;
         uint32_t c = (uint32_t)o[0]; if (!c || c > 512 || !heap(o[1], c * 12) || rd(o[1], e, c * 12)) continue;
         for (uint32_t k = 0; k < c && g_nvig < 1024; k++) {
-            const float none = 0.f; float v; memcpy(&v, &e[k * 3 + 1], 4); if (e[k * 3] != VIG_ID || !(v > 0.f && v <= 100.f)) continue;
-            g_vig[g_nvig].a = o[1] + k * 12 + 4; g_vig[g_nvig++].v = v; if (wr(g_vig[g_nvig - 1].a, &none, 4)) r = -1;
+            float v; memcpy(&v, &e[k * 3 + 1], 4); if (e[k * 3] != VIG_ID || !(v > 0.f && v <= 100.f)) continue;
+            g_vig[g_nvig].a = o[1] + k * 12 + 4; g_vig[g_nvig++].v = v;
         }
     }
-    return g_nvig ? r : -1;
+    vig_save(); }
+    for (int i = 0; i < g_nvig; i++) { float v; if (!rd(g_vig[i].a, &v, 4) && memcmp(&v, &g_vig[i].v, 4)) continue; if (wr(g_vig[i].a, &none, 4)) r = -1; }
+    again = r != 0; return g_nvig ? r : -1;
 }
 static int vig_sw(int on) { int r = vig_set(on); if (!r) on_vig = on; return r; }
+/* the trainer goes away: give the picture back, with more than one try */
+static void pic_end(void) {
+    for (int i = 0; i < 40 && pic_set(0); i++) usleep(5000);
+    for (int i = 0; i < 40 && vig_set(0); i++) usleep(5000);
+    on_pic = on_vig = 0;
+}
 static int pic_sw(int bit, int on) { int w = on ? on_pic | bit : on_pic & ~bit, r = pic_set(w); if (!r) on_pic = w; return r; }
 /* The pursuit that outlives the stars ("heat"): records in the heap, no fixed way to them, so the heap is read through once, a part
  * a tick. +0x00 a count and 1, +0xC0 two counts, +0xD0 the level (six known hashes, 0 = over), +0xD4 always HEAT_NEXT. Setting the
@@ -1560,8 +1611,8 @@ static int serve(int fd) {
         else if (!strncmp(c, "time/", 5) && c[5] >= '0' && c[5] <= '2' && c[6] >= '0' && c[6] <= '9' && c[7] == ' ') res = set_hour((c[5] - '0') * 10 + c[6] - '0');
         else if (!strncmp(c, "heal ", 5)) res = heal();
         else if (!strncmp(c, "selftest ", 9)) res = selftest();
-        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); on_nitro = on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; } /* a new version takes over: leave everything as it is */
-        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_nitro = on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; }
+        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); on_nitro = on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; } /* a new version takes over: leave everything as it is */
+        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_nitro = on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; }
         else return 0;
     } else if (strncmp(q, "GET /api/state ", 15)) return 0;
     player(); Attr h, h2, t; other(); uint32_t w[2] = {0, 0};
