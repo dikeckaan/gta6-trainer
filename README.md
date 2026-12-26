@@ -3,9 +3,32 @@
 GTA VI (PPSA01547, 01.003.001) için yalnız veri değiştiren PS5 trainer'ı. Oyunun koduna dokunmaz.
 Başka bir oyun sürümünde kendini durdurur: adresler sürüme özeldir.
 
-- Sayfa: `http://<PS5>:6171` (yalnız 192.168.2.0/24 ağından açılır, `LAN` tanımı `trainer.c` içinde).
-- PS5'te: Payload Manager listesinden `gta6-trainer.elf`. Oyun yeniden açılınca kendisi bağlanacak şekilde yazıldı, denenmedi.
-- Kurma: `sh kur.sh` (yükler, eskisinden devralır, başlatır, açık hileleri geri açar).
+## Kurulum
+
+Tek dosya var: [gta6-trainer.elf](https://github.com/dikeckaan/gta6-trainer/releases/latest/download/gta6-trainer.elf). PS5'te çalışır, bu yüzden Windows, Mac, Linux ya da telefondan aynı şekilde kurulur.
+
+Gerekenler: jailbreak yapılmış PS5, açık [Payload Manager](https://github.com/itsPLK/ps5-payload-manager), GTA VI PPSA01547 01.003.001. Yalnız FW 14.40'ta (PS5 Pro) denendi.
+
+1. `gta6-trainer.elf` dosyasını indir.
+2. PS5 ile aynı ağdayken tarayıcıda `http://PS5-IP:8084` aç (PS5-IP: PS5'in ağ ayarlarında yazan adres).
+3. **Get Payloads** sayfasında sağ üstteki yukarı ok simgesine bas, dosyayı seç.
+4. **Dashboard** sayfasında **gta6 trainer**'a bas.
+5. Oyunu aç, `http://PS5-IP:6171` adresinden hileleri aç kapat.
+
+PS5 yeniden başlayınca yalnız 4. adımı tekrarla ya da Payload Manager'ın **Autoload** listesine ekle.
+
+Mac ve Linux'ta tek komut (indirir, yükler, başlatır, açık hileleri geri açar):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dikeckaan/gta6-trainer/main/kur.sh | sh -s -- PS5-IP
+```
+
+English: download the ELF, open `http://PS5-IP:8084` (Payload Manager), upload it under Get Payloads, start it from the Dashboard, then use `http://PS5-IP:6171`. Only tested on firmware 14.40 with GTA VI PPSA01547 01.003.001. The page is in Turkish.
+
+## Geliştirme
+
+- Sayfa yalnız PS5'in kendi ağından (aynı /24) açılır.
+- `sh kur.sh PS5-IP` yanındaki derlemeyi kurar, adresi `.ps5` dosyasında hatırlar. Payload Manager yoksa dosyayı 9021'e yollar.
 - Derleme: `build.sh`, `../ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
   (denenen commit: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
 - `probe.c`, `cl.py`, `comps.py`: adres bulmak için yalnız okuyan araç.

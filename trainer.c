@@ -26,9 +26,6 @@
 
 #define PORT 6171
 #define TICK_MS 25
-#ifndef LAN
-#define LAN 0xC0A80200u /* 192.168.2.0/24 */
-#endif
 
 /* image offsets, 01.003.001 */
 #define A_FP1 0xA2A8638ull
@@ -1588,7 +1585,11 @@ static int serve(int fd) {
     reply(fd, "application/json", out, (size_t)l);
     return quit;
 }
-static int allowed(uint32_t ip) { ip = ntohl(ip); return (ip & 0xFFFFFF00u) == LAN || ip == INADDR_LOOPBACK; }
+static int allowed(int fd, uint32_t ip) { /* only the console itself and the /24 it was reached on: the home network, whatever its numbers are */
+    struct sockaddr_in me; socklen_t l = sizeof me; ip = ntohl(ip);
+    if (getsockname(fd, (struct sockaddr *)&me, &l) || me.sin_family != AF_INET) return 0;
+    return ip == INADDR_LOOPBACK || !((ip ^ ntohl(me.sin_addr.s_addr)) & 0xFFFFFF00u);
+}
 static void stop_old(void) {
     int s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a; char b[1024];
     memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -1612,7 +1613,7 @@ int main(void) {
         struct pollfd p = {s, POLLIN, 0};
         if (poll(&p, 1, g_clip.on ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || on_money || on_mandy || on_naked || on_nitro || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
             struct sockaddr_in c; socklen_t cl = sizeof c; int fd = accept(s, (struct sockaddr *)&c, &cl);
-            if (fd >= 0) { if (allowed(c.sin_addr.s_addr)) quit = serve(fd); close(fd); }
+            if (fd >= 0) { if (allowed(fd, c.sin_addr.s_addr)) quit = serve(fd); close(fd); }
         }
         tick();
         for (int i = 0; i < 7 && ((g_fast && on_flip) || g_tp.on || g_go.phase || g_cpend || g_clip.on); i++) { usleep(3000); clip_step(); if (g_fast && on_flip) flip(); tp_step(); go_step(); cp_step(); }
