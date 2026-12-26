@@ -912,6 +912,30 @@ static uint64_t vcomp(uint64_t car, uint32_t kind, uint64_t vt, uint32_t min) {
     c = h[0] + (uint64_t)x * (uint32_t)h[1];
     return (uint32_t)h[1] < min || !heap(c, min) || rd(c, q, 16) || q[0] != g_base + vt || (q[1] & ~15ull) != car ? 0 : c;
 }
+/* Nitro: component 0x12 of a car, +0xA4 how full (0 to 1: full again in 30 s, empty in 3), +0xA8 1.0
+ * when it is fitted and 0 when not, +0xAC its low byte is 1 while it burns. A tank g_nitx times as big: that much less of every fall
+ * is let through while it burns. Four times the filling: every rise is written three times more on top, up to full. */
+#define VT_ENGINE 0xA1DED60ull
+static int on_nitro, g_nitx = 2; static uint64_t g_nitcar; static float g_nit = -1.f, g_nitback;
+static uint64_t nitro_at(uint64_t *car, float *v, int *burns) {
+    uint64_t c; uint32_t q[4]; *car = 0; *v = -1.f; *burns = 0;
+    if (player() || rd(g_base + CAR_PTR, car, 8) || !*car || !(c = vcomp(*car, 0x12, VT_ENGINE, 0xB0)) || rd(c + 0xA0, q, 16) || !(fl(q[2]) > 0.f)) return 0;
+    float f = fl(q[1]); if (!(f >= 0.f && f <= 1.f)) return 0;
+    *v = f; *burns = (q[3] & 0xFF) == 1; return c + 0xA4;
+}
+static void nitro_step(void) {
+    uint64_t car, a; float v; int burns;
+    if (!(a = nitro_at(&car, &v, &burns))) { g_nit = -1.f; return; }
+    if (burns && car == g_nitcar && v > 0.f && g_nit > v && g_nit - v < 0.25f) { float n = v + (g_nit - v) * (1.f - 1.f / (float)g_nitx); if (wr(a, &n, 4) >= 0) { g_nitback += n - v; v = n; } }
+    else if (!burns && car == g_nitcar && g_nit >= 0.f && v > g_nit && v < 1.f && v - g_nit < 0.1f) { float n = v + (v - g_nit) * 3.f; if (n > 1.f) n = 1.f; if (wr(a, &n, 4) >= 0 && rd(a, &v, 4)) v = -1.f; }
+    g_nitcar = car; g_nit = v;
+}
+static int nitro_size(const char *c) { /* 2/1, 5/1, 10/1: that size and on; .../0: off when it is the size in use */
+    int x = atoi(c); const char *q = strchr(c, '/');
+    if (!q || (x != 2 && x != 5 && x != 10)) return -1;
+    if (q[1] == '1') { g_nitx = x; on_nitro = 1; g_nit = -1.f; } else if (g_nitx == x) on_nitro = 0;
+    return 0;
+}
 static int look_bit(int n, int set) { uint8_t b = LOOK[n]; return bit(g_lookrec + 0x18 + b / 8, (uint8_t)(1u << (b % 8)), set); }
 static void look_off(void) {
     if (g_look && g_lookrec && vcomp(g_lookcar, 9, VT_LOOK, 0x140) == g_lookrec) look_bit(g_look, 1);
@@ -1423,6 +1447,7 @@ static void tick(void) {
     if (on_carry) carry(1);
     if (on_law || on_wanted) law();
     if (on_flip) flip();
+    if (on_nitro) nitro_step();
     if (g_look) { uint64_t car = 0; if (rd(g_base + CAR_PTR, &car, 8) || car != g_lookcar) look_off(); }
     if (on_wanted) { no_wanted(); search_off(); }
     if (on_profile) { static unsigned last; unsigned t = now_ms(); if (t - last >= 500) { last = t; profile(1); } }
@@ -1513,6 +1538,9 @@ static int serve(int fd) {
         else if (!strncmp(c, "star/down ", 10)) res = star(-1);
         else if (!strncmp(c, "freeze/1 ", 9)) { res = freeze(1); on_freeze = res >= 0; }
         else if (!strncmp(c, "freeze/0 ", 9)) { on_freeze = 0; res = freeze(0); }
+        else if (!strncmp(c, "nitro/1 ", 8)) { on_nitro = 1; g_nit = -1.f; }
+        else if (!strncmp(c, "nitro/0 ", 8)) on_nitro = 0;
+        else if (!strncmp(c, "nitro", 5)) res = nitro_size(c + 5);
         else if (!strncmp(c, "vig/1 ", 6)) res = vig_sw(1);
         else if (!strncmp(c, "vig/0 ", 6)) res = vig_sw(0);
         else if (!strncmp(c, "dof/1 ", 6)) res = pic_sw(P_DOF, 1);
@@ -1524,8 +1552,8 @@ static int serve(int fd) {
         else if (!strncmp(c, "time/", 5) && c[5] >= '0' && c[5] <= '2' && c[6] >= '0' && c[6] <= '9' && c[7] == ' ') res = set_hour((c[5] - '0') * 10 + c[6] - '0');
         else if (!strncmp(c, "heal ", 5)) res = heal();
         else if (!strncmp(c, "selftest ", 9)) res = selftest();
-        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; } /* a new version takes over: leave everything as it is */
-        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; }
+        else if (!strncmp(c, "swap ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); on_nitro = on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; } /* a new version takes over: leave everything as it is */
+        else if (!strncmp(c, "quit ", 5)) { clip_off(); walk_end(); look_off(); if (on_naked) naked(0); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_nitro = on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; if (on_pic) pic_set(0); on_pic = 0; vig_set(0); on_vig = 0; quit = 1; }
         else return 0;
     } else if (strncmp(q, "GET /api/state ", 15)) return 0;
     player(); Attr h, h2, t; other(); uint32_t w[2] = {0, 0};
@@ -1543,8 +1571,9 @@ static int serve(int fd) {
     int ll = 0; lg[0] = 0;
     for (unsigned i = g_nlog > 12 ? g_nlog - 12 : 0; i < g_nlog && ll < (int)sizeof lg - 60; i++)
         ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
-    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, now_ms(), lg);
+    uint64_t nc; float nit; int nb; nitro_at(&nc, &nit, &nb);
+    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"now\":%u,\"log\":[%s]}",
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, now_ms(), lg);
     reply(fd, "application/json", out, (size_t)l);
     return quit;
 }
@@ -1570,7 +1599,7 @@ int main(void) {
     say("GTA6 Trainer hazır\nTelefondan: http://PS5-IP:6171");
     for (int quit = 0; !quit;) {
         struct pollfd p = {s, POLLIN, 0};
-        if (poll(&p, 1, g_clip.on ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || on_money || on_mandy || on_naked || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
+        if (poll(&p, 1, g_clip.on ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || on_money || on_mandy || on_naked || on_nitro || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
             struct sockaddr_in c; socklen_t cl = sizeof c; int fd = accept(s, (struct sockaddr *)&c, &cl);
             if (fd >= 0) { if (allowed(c.sin_addr.s_addr)) quit = serve(fd); close(fd); }
         }

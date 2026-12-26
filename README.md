@@ -152,3 +152,12 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Tüp oksijeni ve birinci şahıs: veri yolu bulunmadı. Oksijen için oyuncu tüple dalarken bakmak gerek. "No clothing" yapılmayacak.
 - Bütün belleği taramak oyunu yavaşlatıyor (34 -> 23,6 FPS ölçüldü, sonra toparladı): oyun oynanırken büyük tarama yapma.
 - "Eve girince Mandy'nin yüzü silindi": o anda worn 0, head 0, walk 0 okundu. `mandy_step()` yalnız `worn > 0` iken yüzü geri getiriyordu; artık Lucia giyinikse (üstünde ne olursa olsun) deniyor. Evde sınanmadı.
+
+## Nitro deposu 2, 5, 10 kat ve hızlı dolum (2026-12-26)
+
+- Yer: arabanın 0x12 parçası (vt 0xA1DED60). +0xA4 doluluk (0 ile 1 arası), +0xA8 nitro takılıysa 1,0 değilse 0, +0xAC'nin ilk baytı nitro yanarken 1. +0xA0 nitroyu göstermez, nitrosuz arabada da 1 olabiliyor.
+- Oyunun kendi hızları: 30 saniyede dolar (saniyede 0,0334), 3 saniyede boşalır (saniyede 0,328).
+- `nitro_step()` yanarken her düşüşün yalnız 1/2, 1/5 ya da 1/10'unu bırakır, dolarken her artışın üstüne 3 katını ekler (en çok 1,0).
+- Oyunda ölçüldü: 2 katta boşalma saniyede 0,165, 10 katta 0,033 (11,2 saniye aralıksız basışta depo %81'den %45'e indi), dolma 0,131 (boş depo 7,6 saniye). 5 kat yalnız açılıp kapatıldı, süresi ölçülmedi.
+- API: `nitro2`, `nitro5`, `nitro10` /1 ve /0, aynı anda biri açık olur. `nitro/1` son seçilen boyla açar.
+- Karıştırma: 0x18 parçasındaki +0x14 nitro değil, araba dururken de artıyor. 0x12 +0xD4 yavaşça azalan ayrı bir değer, benzin olabilir (denenmedi).
