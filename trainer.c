@@ -963,9 +963,10 @@ static int look(int n) {
 #define TP_SLOT 0x170u
 static const uint32_t TP_KEY[2] = {0x257E5BACu, 0x2FE5AF54u}, TP_CHAR[2] = {0x072B3FF4u, 0xD058819Fu}; /* Jason, Lucia */
 static int on_profile; static float g_score[2] = {999.f, 999.f}; static int32_t g_tstate[2] = {-1, -1}; static unsigned g_profiles;
+static uint64_t temper_mgr(void) { uint64_t m, v; return rd(g_base + VA_TEMPER, &m, 8) || !heap(m, 0x198) || rd(m, &v, 8) || v != g_base + VT_TEMPER ? 0 : m; }
 static uint64_t temper(int who) {
-    uint64_t m, v[2], c, g; uint32_t n; float lim[2]; uint8_t h[16]; uint32_t k[6];
-    if (rd(g_base + VA_TEMPER, &m, 8) || !heap(m, 0x158) || rd(m, v, 8) || v[0] != g_base + VT_TEMPER) return 0;
+    uint64_t m, c, g; uint32_t n; float lim[2]; uint8_t h[16]; uint32_t k[6];
+    if (!(m = temper_mgr())) return 0;
     if (rd(m + 0x140, &c, 8) || !heap(c, 0x28) || rd(c + 0x20, lim, 8) || lim[0] != -100.f || lim[1] != 10.f) return 0;
     if (rd(m + 0x148, &n, 4) || !n || n > 64 || rd(m + 0x150, &g, 8) || !heap(g, (uint64_t)n * (16 + 16 * TP_SLOT))) return 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -978,19 +979,51 @@ static uint64_t temper(int who) {
     }
     return 0;
 }
-static int profile(int want) {
-    int r = 0, seen = 0;
+/* The five that can be chosen, for each of the two: Professional, Hardened, Violent, Psycho by the score, Irredeemable by state 3
+ * (1 and 2 are a "cracked" Psycho). The switch keeps both where they were chosen; nothing chosen is Professional. */
+static int g_pt[2];
+static int pf_level(float v, int32_t st) { return st == 3 ? 4 : v > -11.f ? 0 : v > -41.f ? 1 : v > -71.f ? 2 : 3; }
+static int profile(int want) { /* 0 only look, 1 both to what was chosen, 2 only Jason, 3 only Lucia */
+    static const float BEST[5] = {10.f, -25.f, -55.f, -85.f, -85.f}; int r = 0, seen = 0;
     if (player()) return -1;
     for (int i = 0; i < 2; i++) {
-        uint64_t s = temper(i); float v; int32_t st; const float top = 10.f; const int32_t none = 0;
-        g_score[i] = 999.f; g_tstate[i] = -1;
-        if (!s || rd(s + 0x14C, &v, 4) || rd(s + 0x150, &st, 4) || !(v >= -100.f && v <= 10.f) || st < 0 || st > 3) continue;
+        uint64_t s = temper(i); float v; int32_t st; g_score[i] = 999.f; g_tstate[i] = -1;
+        if (!s || rd(s + 0x14C, &v, 4) || rd(s + 0x150, &st, 4) || !(v >= -100.f && v <= 10.f) || st < 0 || st > 3) { if (want == i + 2) r = -1; continue; }
         seen++;
-        if (want && st) { if (wr(s + 0x150, &none, 4)) r = -1; else { st = 0; g_profiles++; } }
-        if (want && v < top) { if (wr(s + 0x14C, &top, 4)) r = -1; else { v = top; g_profiles++; } }
+        if (want == 1 || want == i + 2) {
+            const int to = g_pt[i]; const int32_t state = to == 4 ? 3 : 0;
+            if (st != state) { if (wr(s + 0x150, &state, 4)) r = -1; else { st = state; g_profiles++; } }
+            if (to == 4 ? pf_level(v, 0) != 3 : to ? pf_level(v, 0) != to : v < BEST[0]) { if (wr(s + 0x14C, &BEST[to], 4)) r = -1; else { v = BEST[to]; g_profiles++; } }
+        }
         g_score[i] = v; g_tstate[i] = st;
     }
     return seen ? r : -1;
+}
+/* Jason and Lucia's relationship: points from 0 to 100 and the grade they make, 0 to 3 (shown as 1/4 to 4/4), in the same manager.
+ * The story sets the range that the points may have, and can lock them (BREAKDOWN). Fields from oakboat/gta6master and Kerosene
+ * research/relationship (both MIT); on 01.003.001 they are at the same places, and the points are the word at +0x17C. */
+#define RL_POINTS 0x17Cu
+#define RL_HIGH 0x188u /* then the low end */
+#define RL_LOCK 0x190u /* four bytes, the second one is the lock */
+#define RL_GRADE 0x194u
+static int rl_grade(int32_t p) { return p < 21 ? 0 : p < 61 ? 1 : p < 86 ? 2 : 3; }
+typedef struct { int32_t points, grade, low, high, lock; } Rel;
+static uint64_t rel_read(Rel *o) {
+    uint64_t m = player() ? 0 : temper_mgr(); int32_t r[2]; uint8_t b[4]; const Rel none = {-1, -1, -1, -1, 0}; *o = none; if (!m) return 0;
+    if (rd(m + RL_POINTS, &o->points, 4) || rd(m + RL_HIGH, r, 8) || rd(m + RL_LOCK, b, 4) || rd(m + RL_GRADE, &o->grade, 4)) { *o = none; return 0; }
+    o->high = r[0]; o->low = r[1]; o->lock = b[1];
+    if (o->points < 0 || o->points > 100 || o->grade < 0 || o->grade > 3 || o->low < 0 || o->high > 100 || o->low > o->high || b[1] > 1) { *o = none; return 0; }
+    return m;
+}
+static int rel_set(int level) { /* 1 to 4; inside the story's range when that has points of this level */
+    static const int32_t FROM[4] = {0, 21, 61, 86}, TO[4] = {20, 60, 85, 100}, BEST[4] = {10, 45, 75, 100};
+    Rel r; uint64_t m = rel_read(&r); if (!m || level < 1 || level > 4 || r.lock) return -1;
+    int32_t g = level - 1, p = BEST[g], lo = r.low > FROM[g] ? r.low : FROM[g], hi = r.high < TO[g] ? r.high : TO[g];
+    if (lo <= hi) p = p < lo ? lo : p > hi ? hi : p;
+    if (r.grade == g && rl_grade(r.points) == g) return 0;
+    if (wr(m + RL_POINTS, &p, 4)) return -1;
+    if (wr(m + RL_GRADE, &g, 4)) { wr(m + RL_POINTS, &r.points, 4); return -1; }
+    return 0;
 }
 /* Six stars ("until you die"): while they last the game sets points and stars back within two seconds. Fields of component 0x4A
  * that were 0 (flags 0x400) before the sixth star and held 3, 6, 6 and 0xC08 with it; they are put back to what they were. */
@@ -1517,7 +1550,7 @@ static void money(void) {
 #define ERR_DIR "/system_data/priv/error/history"
 #define RISK_MS 180000u
 #define GAME_ID "PPSA01547"
-typedef struct { uint32_t magic, keep, mask, armed, crash, hist; int32_t last, pad; int64_t boot; } Pref;
+typedef struct { uint32_t magic, keep, mask, armed, crash, hist; int32_t last, prof; int64_t boot; } Pref; /* prof: the two chosen profiles, four bits each */
 static Pref g_pr = {.magic = 0x31524150u, .last = -1}, g_prsaved; static uint32_t g_pend; static int g_play; static unsigned g_armt;
 static const struct { const char *name; int *v, bit, x; } SW[] = { /* the order is the file's: only add at the end. Not here: noclip, Kiyafetsiz */
     {"god", &on_god, 0, 0}, {"health", &on_health, 0, 0}, {"ammo", &on_ammo, 0, 0}, {"car", &on_car, 0, 0}, {"flip", &on_flip, 0, 0}, {"focus", &on_focus, 0, 0},
@@ -1546,9 +1579,10 @@ static uint32_t errors(uint32_t since, int *crash) {
     }
     closedir(d); return top;
 }
+static void prof_save(void) { g_pr.prof = g_pt[0] | g_pt[1] << 4; pref_save(); }
 static int crashed(void) { int c; uint32_t n = errors(g_pr.hist, &c); if (c || n < g_pr.hist) g_pr.hist = n; return c; }
 static void forget(uint32_t why) { /* 1 the game crashed, 2 the console went down. Called while no game has anything of ours */
-    int had = g_pr.armed || g_pend || sw_mask() || (g_pr.keep && g_pr.mask); g_pr.armed = g_pr.mask = 0; g_pend = 0;
+    int had = g_pr.armed || g_pend || sw_mask() || (g_pr.keep && g_pr.mask); g_pr.armed = g_pr.mask = 0; g_pend = 0; g_pt[0] = g_pt[1] = g_pr.prof = 0;
     for (int i = 0; i < NSW; i++) *SW[i].v = 0;
     on_law = on_carry = on_naked = 0; if (had) { g_pr.crash = why; say(why == 1 ? "GTA VI çöktü. Trainer'daki hileler sıfırlandı." : "Konsol çökmüş olabilir. Trainer'daki hileler sıfırlandı."); }
     pref_save();
@@ -1571,7 +1605,7 @@ static void remember_step(void) {
     static unsigned last, gone, from, step; static int first = 1, at; unsigned t = now_ms();
     if (first) {
         Pref f; int c, fd = open(PREF_FILE, O_RDONLY); first = 0; ssize_t z = fd < 0 ? 0 : read(fd, &f, sizeof f); if (fd >= 0) close(fd);
-        if (z == (ssize_t)sizeof f && f.magic == g_pr.magic) { g_pr = g_prsaved = f; int64_t b = boot_time() - f.boot; if (f.armed && (b > 60 || b < -60)) forget(2); g_armt = t; }
+        if (z == (ssize_t)sizeof f && f.magic == g_pr.magic) { g_pr = g_prsaved = f; for (int i = 0; i < 2; i++) { g_pt[i] = f.prof >> 4 * i & 15; if (g_pt[i] > 4) g_pt[i] = 0; } int64_t b = boot_time() - f.boot; if (f.armed && (b > 60 || b < -60)) forget(2); g_armt = t; }
         else { g_pr.hist = errors(UINT32_MAX, &c); if (g_pr.hist == UINT32_MAX) g_pr.hist = 0; } /* what is there already is not ours */
     }
     int here = g_play && !kill(g_play, 0); if (here && last && t - last < 1000) return;
@@ -1674,6 +1708,9 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "wanted/0 ", 9)) on_wanted = 0;
     else if (!strncmp(c, "profile/1 ", 10)) { res = profile(1); on_profile = res >= 0; }
     else if (!strncmp(c, "profile/0 ", 10)) on_profile = 0;
+    else if (!strncmp(c, "prof/", 5) && (c[5] == '1' || c[5] == '2') && c[6] == '/' && c[7] >= '1' && c[7] <= '5' && c[8] == ' ') { /* who, then which */
+        int w = c[5] - '1', was = g_pt[w]; g_pt[w] = c[7] - '1'; res = profile(w + 2); if (res < 0) g_pt[w] = was; prof_save();
+    }
     else if (!strncmp(c, "police ", 7)) res = police();
     else if (!strncmp(c, "mandy/1 ", 8)) { res = mandy(1); on_mandy = !res; }
     else if (!strncmp(c, "mandy/0 ", 8)) { on_mandy = 0; res = mandy(0); }
@@ -1681,6 +1718,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "naked/0 ", 8)) res = naked(0);
     else if (!strncmp(c, "find ", 5)) { g_wal = 0; }
     else if (!strncmp(c, "cash ", 5)) res = cash(WAL_MAX);
+    else if (!strncmp(c, "rel/", 4) && c[4] >= '1' && c[4] <= '4' && c[5] == ' ') res = rel_set(c[4] - '0');
     else if (!strncmp(c, "money/1 ", 8)) { on_money = 1; g_keep = -1; }
     else if (!strncmp(c, "money/0 ", 8)) on_money = 0;
     else if (!strncmp(c, "star/up ", 8)) res = star(1);
@@ -1727,7 +1765,7 @@ static int serve(int fd) {
     if (g_p.wanted) rd(g_p.wanted + WANTED, w, 8);
     if (!on_car || g_carflag) car(0);
     if (!on_profile) profile(0);
-    int64_t wn = -1; mandy(-1);
+    int64_t wn = -1; mandy(-1); Rel rel; rel_read(&rel);
     int ng = 0; for (int k = 0; k < GUARD; k++) ng += g_guard[k].rec != 0;
     int32_t cp[2] = {0, 0}; int ik = inv_find(); uint8_t av = 0, pv = 0;
     if (ik >= 0) { rd(g_inv[ik].inv + INV_CAP, cp, 8); rd(g_inv[ik].inv + INV_AMMO, &av, 1); rd(g_inv[ik].pedc + PEDC_AMMO, &pv, 1); }
@@ -1735,8 +1773,8 @@ static int serve(int fd) {
     for (unsigned i = g_nlog > 12 ? g_nlog - 12 : 0; i < g_nlog && ll < (int)sizeof lg - 60; i++)
         ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
     uint64_t nc; float nit; int nb; nitro_at(&nc, &nit, &nb);
-    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"dent\":%.4f,\"keep\":%u,\"pend\":%d,\"crash\":%u,\"last\":\"%s\",\"armed\":%u,\"hist\":%u,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
+    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"pt\":[%d,%d],\"rel\":[%d,%d,%d,%d,%d],\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"dent\":%.4f,\"keep\":%u,\"pend\":%d,\"crash\":%u,\"last\":\"%s\",\"armed\":%u,\"hist\":%u,\"now\":%u,\"log\":[%s]}",
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, g_pt[0], g_pt[1], rel.points, rel.grade, rel.low, rel.high, rel.lock, on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_head, g_ready, g_nwalk, g_mandy == 1, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
     if (l > (int)sizeof out - 1) l = (int)sizeof out - 1;
     reply(fd, "application/json", out, (size_t)l);
     return quit;

@@ -160,6 +160,14 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   Karışık liste yedeğin üstüne yazılmaz. Yedek: konsolda `/data/gta6-trainer-lucia-base.bin`, burada `lucia-base.json`, ayrıca trainer'ın içinde (`LUCIA`).
 - Eski yol (model numarasını değiştirmek) kaldırıldı: model değişiyordu, görünüş Lucia kalıyordu.
 
+## İlişki seviyesi ve Criminal Profile seçimi (2026-12-27)
+
+- İlişki, Criminal Profile ile aynı yöneticide (0xC282B30, vt 0xA270FC8): +0x17C puan (0-100), +0x188 hikâyenin izin verdiği üst sınır, +0x18C alt sınır, +0x191 kilit (BREAKDOWN), +0x194 seviye 0-3.
+  Seviye: 21'den az Running on Empty (1/4), 61'den az Partners in Crime, 86'dan az Crazy in Love, üstü Hot Together. Alanlar: oakboat/gta6master ve Kerosene `research/relationship` (ikisi de MIT); 01.003.001'de aynı yerdeler.
+- `/api/rel/1..4`: 10, 45, 75, 100 puan yazar (hikâyenin sınırı o seviyeye değiyorsa sınırın içinde kalır). Kilitliyse yazmaz. Oyunda denendi: 65 -> 100 altı saniye durdu, sonra 75.
+- `/api/prof/kim/hangisi`: kim 1 Jason, 2 Lucia; 1 Professional (10), 2 Hardened (-25), 3 Violent (-55), 4 Psycho (-85), 5 Irredeemable (durum 3). "Criminal Profile sabit kalsın" seçilenleri korur, hiç seçilmediyse Professional'dır.
+  Seçimler ayar dosyasında (`prof`), çökmede sıfırlanır. Oyunda Jason Hardened yapılıp geri alındı; Irredeemable bizde denenmedi (PC'de iki yönde de çalışmış).
+
 ## Son açılanları hatırla (2026-12-26)
 
 - `/api/keep/1` ve `/0`. Ayar: konsolda `/data/gta6-trainer-ayar.bin` (açık anahtarlar bit bit, sıra `SW[]`; yenisi yalnız sona eklenir). Noclip ve Kıyafetsiz hatırlanmaz.
