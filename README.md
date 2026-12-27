@@ -15,6 +15,8 @@ Gerekenler: jailbreak yapılmış PS5, açık [Payload Manager](https://github.c
 4. **Dashboard** sayfasında **gta6 trainer**'a bas.
 5. Oyunu aç, `http://PS5-IP:6171` adresinden hileleri aç kapat.
 
+Sayfa telefonda ve bilgisayarda çalışır, hileler yedi bölümde durur: **Açık** (o an açık olan hileler, tek tuşla kapanır), **Karakter**, **Araba**, **Polis**, **Para**, **Dünya**, **Hikâye**. Telefonda bölümler altta, bilgisayarda soldadır. Bölümün yanındaki sayı, o bölümde kaç hilenin açık olduğunu gösterir. Üstte oyundaki saat, yıldızlar, can, para ve depo görünür.
+
 PS5 yeniden başlayınca yalnız 4. adımı tekrarla ya da Payload Manager'ın **Autoload** listesine ekle.
 
 Mac ve Linux'ta tek komut (indirir, yükler, başlatır, açık hileleri geri açar):
@@ -28,6 +30,7 @@ English: download the ELF, open `http://PS5-IP:8084` (Payload Manager), upload i
 ## Geliştirme
 
 - Sayfa yalnız PS5'in kendi ağından (aynı /24) açılır.
+- `page.html` tek dosyadır, dışarıdan bir şey yüklemez. Yeni bir satır eklerken onu bir bölümün (`section.view`) içine koy: "Açık" listesi ve sayılar `.sw` anahtarlarından kendiliğinden çıkar.
 - `sh kur.sh PS5-IP` yanındaki derlemeyi kurar, adresi `.ps5` dosyasında hatırlar. Payload Manager yoksa dosyayı 9021'e yollar.
 - Derleme: `build.sh`, `../ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
   (denenen commit: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
@@ -56,7 +59,6 @@ GronedWaffel/Caminos-GTA-6-Mod-Menu (GPL-3.0-or-later) kodundan alınan, yalnız
 Sınırsız mermi oyunda çalışıyor (kullanıcı denedi). Ölümsüzlük bayrağı açıkken 9 dakikada hiç can düşmedi.
 Menünün kendisi yalnız PPSA38500 01.002.001 için; silah verme oyunun kod adreslerini çağırdığı için taşınamadı.
 Kondisyon artırma ve aranma sıfırlama oyunda henüz denenmedi.
-Banka parası bellekte düz değer olarak bulunamadı.
 
 `ptwalk.c` ps5debug-NG / ViceTuner'dan alınmıştır (GPL-3.0), bu yüzden bütün program GPL-3.0'dır.
 
@@ -113,6 +115,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Para: envanter kaydı 0x48 bayt, vt 0xA2EF990: +0x08 içindekiler, +0x10 u16 kaç tane, +0x18 s64 miktar, +0x20 = 1<<63, +0x28 kendi kimliği, +0x30 üstündeki kayıt, +0x40 türü.
   Her karakterin cebi ayrı: karakter (tür = envanter +0x0C) > 0xC83AE766 > 0x58DD14DA > para. Eskiden belleği tarayıp ilk bulduğu cebi dolduruyordu ve o Jason'ındı, Lucia'da 0 görünüyordu; artık
   oynanan karakterinkini doğrudan buluyor. Cep boşken kayıt hiç yok: düğmeye basılınca bekler, oyun ilk parayı koyunca 20000 yapar (oyunda oldu). Sınır 20000, üstü alışverişi bozuyor (Kerosene research/cash).
+- Banka parası da aynı türden bir kayıt: kök (0xA1212100) > 0xC83AE766 > 0x58DD14DA > 0x9E5F7B71, iki karakterin ortak parası. Kökteki başka bir çantada 5000, 95000 ve 400000'lik üç kayıt var (0x937A1270, 0x788D0627, 0xA4373F43); toplamları oyunun banka sınırı, trainer onu geçirmez.
 - Takılan polis = "heat" kayıtları (0x4A dışında, yığında): +0 sayı ve 1, +0xC0 iki sayı (eşit olmayabilir), +0xD0 seviye karması, +0xD4 = 0x6B1418B5. 6 yıldızdan sonra seviye 6 (0x9326A70C) kalıyor.
   "Polisi tamamen sil" = yıldız + 0x4A alanları + bu seviyelerin 0 yapılması. 4 kayıt silindi, okunarak doğrulandı (Kerosene research/heat, MIT).
 - Lucia yerine Mandy: aşağıdaki "Mandy" başlığına bak.
@@ -261,3 +264,53 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Aynı gün okunabilir belleğin tamamı (6,5 GB) temiz, ezik ve tamirden sonra kopyalanıp karşılaştırıldı. Arabanın 66 parçasında temizde aynı, ezikte farklı kalan yalnız ezik oranı ile 0x9'daki kırık listesi. Tam tamir anında boşalan büyük bir kayıt da yok.
   Göçük şekli bu yüzden büyük ihtimalle ekran kartının okunamayan belleğinde. Tek tuşla tamir veriyle yapılamadı.
 - Karıştırma: 0x10D5040000'daki 16 MB'lık doku (nötr 808000FF) göçük değil: temiz arabada da desenli, araba giderken parça parça siliniyor. 0x1A +0x1CC darbe sayacı değil, 44'te takılı kaldı.
+
+## Kilitli arabalar (2026-12-27)
+
+"Kilitli arabaları aç" açıkken 15 metre içindeki kilitli arabaların hepsi açılır; dükkânlardaki sergi arabaları da.
+
+- Kilit, arabanın 7. tür kaydında: +0xF4C (1 açık, 2 ve üstü kilitli, 3 satıcının). Sergi arabalarına binmeyi asıl engelleyen +0x10'daki 27. bit: sekiz sergi arabasının hepsinde vardı, diğer 38 arabanın hiçbirinde yoktu.
+- Galeri arabası açılınca motoru çalışıyor ama gitmiyordu: arabanın kendisinde +0x33 bit 1 (yerine sabitli) ve +0x36 bit 1 (fizik gövdesi kapalı) var. Oyuncu binince ikisi de bir kez kaldırılır, araba o anda yürür (oyunda iki arabada görüldü). Tamirhane oyuncunun arabasını kendisi sabitlediği için sonradan gelen sabitlemeye karışılmaz.
+- Oyunda görüldü: Randy'nin dükkânındaki Piccia Furia ve Grotti '95 Cheetah'a binildi.
+
+## Araba getir (2026-12-27)
+
+Çevrede yüklü duran bir arabayı modeline göre seçip önüne getirir (arabadayken 9, yayayken 6 metre). Çevrede olmayan araba için aşağıdaki "Araba çağır" var.
+
+- İçinde sürücü olan araba listeye girmez, getirilmez, çağırırken de sayılmaz: 0x11 bileşeni olan arabayı biri sürüyordur (duran 604 boş arabanın hiçbirinde yok, sürücülü yedi arabanın hepsinde var; oyuncunun bırakıp indiği arabada da yok).
+- "Arabamla değiştir": sürülen araba yerinde başka modele çevrilemez, her parçası modeline göre kurulu. Onun yerine istenen modelden boş bir araba bulunur ya da çağrılır, oyuncu inince ikisi yer değiştirir. Eski arabada biri oturuyorsa ya da oyuncu yeni arabanın geleceği yerdeyse bekler. Eski araba 30 metreden uzaktaysa yenisi öne gelir.
+- Oyuncunun arabası 2 m/s'den hızlı gidiyorsa getirmez. Liste `GET /api/cars`, getirme `POST /api/bring/<model>`.
+- Oyunda görüldü: 23, 29 ve 134 metredeki arabalar geldi ve yere oturdu. Model adları `cars.h` içinde (letilav0/VISE ve ACDevkit/Kerosene listelerinden, ikisi de MIT).
+
+## Sonraki şarkı ve Şarkı çal (2026-12-27)
+
+- **Sonraki şarkı:** istasyonun saati sıradaki şarkının 2 saniye öncesine alınır, çalan şarkı +0x63 ile bitirilir. Sıradaki haber ya da reklamsa onu da geçer (bu kısmı oyunda henüz görülmedi).
+- **Şarkı çal:** 783 şarkıdan biri adıyla seçilir ve o an açık olan müzik istasyonunda çalar. İstasyonun şarkı listelerinin her yerine birkaç saniyeliğine istenen şarkı yazılır, oyun sıradakini oradan seçer, listeler hemen eski haline döner.
+- `radio.h` listelerin yerini ve asıl içeriğini tutar. Listelerin tamamı bilinen haliyle uyuşmazsa hiçbir şey yazılmaz. Trainer yarıda kapanırsa bir sonraki açılışta listeleri düzeltir.
+- Şarkı numarası: kaydın dalga özeti `RTT_%08X` biçiminde yazılıp joaat alınırsa, {ms, numara} tutan kaydın özeti çıkar. Numara N ise adı oyunun `NS`, sanatçısı `NA` metnidir.
+- Konuşma istasyonlarında (The Wipe, WKTT) çalışmaz. Birden çok şarkının tek kayıtta olduğu karışımlar listede yok.
+- Oyunda görüldü: Dirty South Classics açıkken Flash FM'in "Blood In Your Eyes"ı bir saniyeden kısa sürede başladı.
+
+## Araba çağır (2026-12-27)
+
+Çevrede olmayan bir modeli de getirir. Listede 146 dört tekerlekli araba var, lüks olanlar başta. Oyunda Grotti Itali RSX ile iki kez denendi, öteki modeller denenmedi.
+
+- Oyunun haritasında park yerleri listeler halinde durur (başı vt +0xA11EBE0, satırlar +0x30'dan sonra 0x60 arayla: +0 model joaat, +8 adın 64 bit özeti, +0x20 yer). Oyuncu bir yere 250-300 metre yaklaşınca oyun orada yazan modeli kendisi yaratır.
+- Trainer 150-500 metre uzaktaki yerlere istenen modeli yazar, ilk araba görününce listeleri eski haline çevirir, arabayı oyuncu durunca önüne getirir. Bu yüzden çağırdıktan sonra 200-300 metre sürmek gerekir. Beş dakikada gelmezse vazgeçer.
+- `keys.h`: modellerin 64 bit özetleri. Komut `POST /api/call/<joaat>`, `call/0` vazgeçer, liste `GET /api/models`.
+
+## Araba gücü (2026-12-27)
+
+"Modifiyeli" tamirhanenin en üst parçaları kadar, "Hepsi 10" daha da fazla güç, vites, fren ve yol tutuş verir; "Hepsi 10" ekranda görünen on puanı da 10 yapar.
+
+- 0x17 bileşeni arabanın ayar kayıtlarını listeler (+0x28 liste, +0x24 sayı; +0x58 modelin kendi kartı). Bir Itali RSX tamirhaneden önce ve sonra karşılaştırıldı; değişen sayılar `POW[]` içinde.
+- Hesap hep modelin fabrika kaydından yapılır, üst üste binmez. Yalnız sürülen arabada çalışır, inince geri alınır.
+- Tamirhaneye girmemiş arabada motor ve vites kaydı o modelin bütün arabalarında ortaktır. Oraya yazılmaz: arabanın iki işaretçisi (0x12 +0x108, 0x10 +0x18) ortalıkta olmayan bir modelin (Wheelchair, yoksa MTL CR5013 ya da Boomazoom) kaydına çevrilir, o kayda arabanın kendi ayarlarının güçlendirilmiş kopyası yazılır. İnince ikisi de eski haline döner.
+- Fren kaydının işaretçisi yalnız 0x17 listesinde. Listeye dokunulmadığı için modifiyesiz arabada fren, sürüş boyunca o kaydı kullanan öbür arabalarda da güçlenir.
+- Motorun hesaplanmış gücü (0x12 +0x170, +0x174; 0x10 +0x78) araba yaratılırken bir kez bulunur, o da aynı oranda yükseltilir.
+- Puanlar: tablo işaretçisi +0xCB72050, satır 0x70, anahtar 64 bit ad, +0x40'tan on sayı, 100'ü 1 puan.
+- Kapatınca, inince, araba değişince ve trainer kapanınca eski değerler geri yazılır. Görünen parçalar değişmez.
+
+## Uyku modu ve tek kopya (2026-12-27)
+
+Konsol uykuya geçince trainer'ın 6171 sayfası ölüyor, program ise hileler açık olarak çalışmaya devam ediyordu. Sonra kurulan yeni kopyada kapatılan hileleri arkadaki eskisi geri açıyordu. Artık sayfa beş saniyede bir içeriden yoklanır ve ölmüşse yeniden açılır; `/data/gta6-trainer.pid` dosyasında başka numara gören kopya kendini kapatır. Uykudan sonra kendini açması Mac'te sınandı, konsolda henüz görülmedi.

@@ -1,73 +1,153 @@
 <!doctype html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1c1733">
 <title>GTA 6 Trainer</title>
 <style>
-:root{--bg:#14121b;--card:#211d2c;--ink:#f6f1ff;--dim:#a99fbd;--on:#ff7ab8;--ok:#59d99d;--bad:#ff8a6b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
-main{max-width:460px;margin:0 auto;padding:20px 16px 40px}h1{font-size:22px;margin:0 0 4px}
-#msg{color:var(--dim);margin:0 0 18px;min-height:22px}#msg.bad{color:var(--bad)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;margin-bottom:10px}
-.row small{display:block;color:var(--dim)}b{font-weight:600}
-button{font:inherit;color:var(--ink);background:#3a3349;border:0;border-radius:10px;padding:11px 16px;min-height:44px;cursor:pointer}
-button:disabled{opacity:.45}button:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-[hidden]{display:none!important}#keys button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}#keys button.down{background:var(--on)}
-.two{display:flex;gap:8px;flex:none}.wide{flex-wrap:wrap}.wide>span{flex:1 0 100%}.wide .two{flex:1 0 100%;flex-wrap:wrap}.wide .two>button{flex:1 0 40%;padding:0 8px}select{font:inherit;color:var(--ink);background:#3a3349;border:0;border-radius:10px;padding:0 10px;min-height:44px}select:focus-visible{outline:2px solid var(--on);outline-offset:2px}
-.sw{width:58px;min-height:34px;height:34px;padding:0;border-radius:17px;position:relative;flex:none}
-.sw::after{content:"";position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--ink);transition:left .15s}
-.sw[aria-checked=true]{background:var(--on)}.sw[aria-checked=true]::after{left:28px}
+:root{--bg:#1c1733;--box:#282147;--line:#3a3161;--key:#433972;--ink:#fff5ec;--dim:#bdb2da;--on:#ff6b9d;--sun:#ffc27a;--bad:#ff9a7a;--head:"Avenir Next Condensed","Bahnschrift SemiCondensed",Bahnschrift,"Roboto Condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+button,select,input{font:inherit;color:var(--ink);background:var(--key);border:0;border-radius:9px;min-height:44px}
+button{padding:10px 16px;cursor:pointer;white-space:nowrap}select{padding:0 10px;max-width:100%}input{font-size:16px;padding:0 12px;flex:1 1 60%;min-width:0}input::placeholder{color:var(--dim)}
+button:disabled,select:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+#sky{position:relative;height:136px;overflow:hidden;background:linear-gradient(#17133f,#4a2a72)}
+#orb{position:absolute;left:calc(53% + 12%*var(--p,.5));top:40%;width:46px;height:46px;margin:-23px;border-radius:50%;background:#ffe2ad}#orb.moon{width:30px;height:30px;margin:-15px;background:#efe8ff}
+#city{position:absolute;left:0;bottom:-18px;width:162%;height:120px;transform:scale(.62);transform-origin:0 100%;fill:var(--bg)}.palm{stroke:var(--bg)}
+.top{position:relative;max-width:1240px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) 16px 0;display:flex;justify-content:space-between;gap:16px;text-shadow:0 1px 3px rgba(20,12,50,.55)}
+h1{font:700 26px/1.1 var(--head);margin:0}#msg{margin:3px 0 0;font-size:15px}#clock{font:700 34px/1 var(--head);text-align:right;font-variant-numeric:tabular-nums}
+#stars{display:flex;gap:2px;margin-top:5px;justify-content:flex-end}#stars svg{width:17px;height:17px;fill:rgba(20,12,50,.35)}#stars svg.lit{fill:#fff}
+#msg.bad{position:fixed;z-index:5;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));padding:12px 16px;border-radius:9px;background:var(--bad);color:#2a1023;font-weight:600;text-shadow:none}
+#msg.wait{color:var(--sun)}
+#wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+#hud{display:grid;grid-template-columns:3fr 4fr 4fr 3fr;gap:4px 12px;margin:6px 0 22px}#hud div{min-width:0}#hud span{display:block;color:var(--dim);font-size:13px}#hud b{font:700 19px/1.2 var(--head);font-variant-numeric:tabular-nums;white-space:nowrap}
+#hud u{display:block;height:3px;border-radius:2px;margin-top:4px;background:var(--line);text-decoration:none;overflow:hidden}#hud u::after{content:"";display:block;height:100%;width:var(--w,0%);background:var(--sun)}
+nav{position:fixed;z-index:4;left:0;right:0;bottom:0;display:flex;background:var(--box);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1 1 0;min-width:0;position:relative;background:none;color:var(--dim);padding:5px 0;min-height:52px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;line-height:1.1}
+nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}nav button[aria-current]{color:var(--ink)}nav button[aria-current] svg{stroke:var(--on)}
+nav i{position:absolute;top:0;left:calc(50% + 7px);min-width:17px;padding:0 4px;border-radius:9px;background:var(--on);color:#2a1023;font:700 11.5px/17px system-ui,sans-serif;text-align:center}nav i:empty{display:none}
+.grp{margin-bottom:22px;break-inside:avoid}h2{font:700 20px/1.2 var(--head);margin:0 0 8px}.box{background:var(--box);border-radius:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px}.row+.row{border-top:1px solid var(--line)}.row>span:first-child{min-width:0}.row b{font-weight:600}.row small{display:block;color:var(--dim);font-size:14px}
+.two{display:flex;gap:8px;flex:none}.mid{align-items:center}.wide{flex-wrap:wrap;gap:10px}.wide>span{flex:1 0 100%}.wide .two{flex-wrap:wrap}.wide select{flex:1 1 100%}.wide .two>button{flex:1 0 40%;padding:0 8px}.wide input+button,.wide datalist+button{flex:0 0 auto;padding:0 18px}
+.sw{width:58px;min-height:34px;height:34px;padding:0;border-radius:17px;position:relative;flex:none}.sw::before{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+.sw::after{content:"";position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--ink);transition:left .15s}.sw[aria-checked=true]{background:var(--on)}.sw[aria-checked=true]::after{left:28px}
+#keys button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}#keys button.down{background:var(--on)}.none{padding:18px 14px;color:var(--dim)}
+@media(hover:hover){button:not(.sw):not(:disabled):hover,select:not(:disabled):hover{background:#51458a}nav button:not(:disabled):hover{background:none;color:var(--ink)}}
+@media(min-width:900px){body{padding-bottom:32px}#sky{height:176px}#city{width:100%;transform:none;bottom:-26px}#orb{left:calc(36% + 28%*var(--p,.5))}h1{font-size:34px}#clock{font-size:46px}#stars svg{width:20px;height:20px}.top{padding:22px 32px 0}
+#wrap{display:grid;grid-template-columns:196px 1fr;gap:0 36px;padding:14px 32px 0;align-items:start}nav{position:sticky;top:16px;grid-row:1/3;flex-direction:column;background:none;border:0;padding:0;gap:2px}
+nav button{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:0 12px;min-height:46px;font-size:16px;border-radius:9px}nav button[aria-current]{background:var(--box)}nav button[aria-current]:hover{background:var(--box)}nav i{position:static;margin-left:auto;font-size:13px;line-height:20px;min-width:22px;border-radius:10px}
+#hud{margin:0 0 26px;grid-template-columns:repeat(4,minmax(0,190px))}#hud b{font-size:24px}#hud span{font-size:14px}.view{columns:2 340px;column-gap:24px}#msg.bad{left:auto;right:32px;bottom:32px;max-width:420px}}
+@media(max-width:359px){#hud{gap:4px 8px}#hud b{font-size:16px}}
 @media(prefers-reduced-motion:reduce){.sw::after{transition:none}}
-</style></head><body><main>
-<h1>GTA 6 Trainer</h1><p id="msg" role="status">Bağlanıyor…</p>
+</style></head><body>
+<header id="sky"><div id="orb"></div><svg id="city" aria-hidden="true"><defs><pattern id="ct" width="1200" height="140" patternUnits="userSpaceOnUse"><g><rect x="0" y="70" width="61" height="50"/><rect x="60" y="48" width="45" height="72"/><rect x="72" y="36" width="21" height="14"/><rect x="104" y="62" width="71" height="58"/><rect x="174" y="30" width="39" height="90"/><rect x="184" y="18" width="19" height="14"/><rect x="212" y="56" width="65" height="64"/><rect x="276" y="74" width="81" height="46"/><rect x="356" y="44" width="51" height="76"/><rect x="406" y="64" width="57" height="56"/><rect x="462" y="22" width="35" height="98"/><rect x="470" y="10" width="19" height="14"/><rect x="496" y="52" width="61" height="68"/><rect x="556" y="78" width="91" height="42"/><rect x="646" y="40" width="47" height="80"/><rect x="658" y="28" width="23" height="14"/><rect x="692" y="60" width="73" height="60"/><rect x="764" y="26" width="37" height="94"/><rect x="800" y="50" width="59" height="70"/><rect x="858" y="72" width="87" height="48"/><rect x="944" y="42" width="49" height="78"/><rect x="992" y="58" width="61" height="62"/><rect x="1052" y="32" width="41" height="88"/><rect x="1062" y="20" width="21" height="14"/><rect x="1092" y="62" width="109" height="58"/></g><g fill="none" stroke-linecap="round" class="palm"><path d="M330 120q-6 -37 4 -74" stroke-width="5"/><path d="M334 46q-15 -8 -30 10" stroke-width="4"/><path d="M334 46q-12 -18 -24 0" stroke-width="4"/><path d="M334 46q-6 -26 -12 -8" stroke-width="4"/><path d="M334 46q6 -26 12 -8" stroke-width="4"/><path d="M334 46q12 -18 24 0" stroke-width="4"/><path d="M334 46q15 -8 30 10" stroke-width="4"/><path d="M372 120q6 -29 -4 -58" stroke-width="5"/><path d="M368 62q-15 -8 -30 10" stroke-width="4"/><path d="M368 62q-12 -18 -24 0" stroke-width="4"/><path d="M368 62q-6 -26 -12 -8" stroke-width="4"/><path d="M368 62q6 -26 12 -8" stroke-width="4"/><path d="M368 62q12 -18 24 0" stroke-width="4"/><path d="M368 62q15 -8 30 10" stroke-width="4"/><path d="M600 120q-6 -42 4 -84" stroke-width="5"/><path d="M604 36q-15 -8 -30 10" stroke-width="4"/><path d="M604 36q-12 -18 -24 0" stroke-width="4"/><path d="M604 36q-6 -26 -12 -8" stroke-width="4"/><path d="M604 36q6 -26 12 -8" stroke-width="4"/><path d="M604 36q12 -18 24 0" stroke-width="4"/><path d="M604 36q15 -8 30 10" stroke-width="4"/><path d="M836 120q6 -33 -4 -66" stroke-width="5"/><path d="M832 54q-15 -8 -30 10" stroke-width="4"/><path d="M832 54q-12 -18 -24 0" stroke-width="4"/><path d="M832 54q-6 -26 -12 -8" stroke-width="4"/><path d="M832 54q6 -26 12 -8" stroke-width="4"/><path d="M832 54q12 -18 24 0" stroke-width="4"/><path d="M832 54q15 -8 30 10" stroke-width="4"/><path d="M890 120q-6 -40 4 -80" stroke-width="5"/><path d="M894 40q-15 -8 -30 10" stroke-width="4"/><path d="M894 40q-12 -18 -24 0" stroke-width="4"/><path d="M894 40q-6 -26 -12 -8" stroke-width="4"/><path d="M894 40q6 -26 12 -8" stroke-width="4"/><path d="M894 40q12 -18 24 0" stroke-width="4"/><path d="M894 40q15 -8 30 10" stroke-width="4"/><path d="M130 120q-6 -36 4 -72" stroke-width="5"/><path d="M134 48q-15 -8 -30 10" stroke-width="4"/><path d="M134 48q-12 -18 -24 0" stroke-width="4"/><path d="M134 48q-6 -26 -12 -8" stroke-width="4"/><path d="M134 48q6 -26 12 -8" stroke-width="4"/><path d="M134 48q12 -18 24 0" stroke-width="4"/><path d="M134 48q15 -8 30 10" stroke-width="4"/><path d="M1130 120q6 -39 -4 -78" stroke-width="5"/><path d="M1126 42q-15 -8 -30 10" stroke-width="4"/><path d="M1126 42q-12 -18 -24 0" stroke-width="4"/><path d="M1126 42q-6 -26 -12 -8" stroke-width="4"/><path d="M1126 42q6 -26 12 -8" stroke-width="4"/><path d="M1126 42q12 -18 24 0" stroke-width="4"/><path d="M1126 42q15 -8 30 10" stroke-width="4"/></g></pattern></defs><rect width="100%" height="120" fill="url(#ct)"/></svg><div class="top"><div><h1>GTA 6 Trainer</h1><p id="msg" role="status">Bağlanıyor…</p></div><div><div id="clock"></div><div id="stars" role="img" aria-label="Yıldız"><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.6.9-4.800 4.6 1.200 6.6L12 17.400l-6 3.200 1.200-6.6L2.400 9.400 9 8.5z"/></svg></div></div></div></header>
+<div id="wrap"><nav aria-label="Bölümler">
+<button data-v="acik"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.6 6.6a8 8 0 1 0 10.8 0"/></svg><span>Açık</span><i></i></button>
+<button data-v="karakter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1-4.3 4-6 7.5-6s6.5 1.7 7.5 6"/></svg><span>Karakter</span><i></i></button>
+<button data-v="araba"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16.500v-4l2.2-5.200A2 2 0 0 1 7.5 6h9a2 2 0 0 1 1.8 1.300l2.2 5.200v4zM4 12h16"/><circle cx="7.5" cy="16.5" r="2"/><circle cx="16.5" cy="16.5" r="2"/></svg><span>Araba</span><i></i></button>
+<button data-v="polis"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l2.6 5.4 5.9.8-4.3 4.1 1 5.900L12 16.900l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg><span>Polis</span><i></i></button>
+<button data-v="para"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.500v5M18 9.500v5"/></svg><span>Para</span><i></i></button>
+<button data-v="dunya"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4.5-4.7 6.5-8 6.5-11a6.5 6.5 0 0 0-13 0c0 3 2 6.3 6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg><span>Dünya</span><i></i></button>
+<button data-v="hikaye"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.5 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg><span>Hikâye</span><i></i></button>
+</nav>
+<div id="hud"><div><span>Can</span><b id="h-hp">-</b><u id="b-hp"></u></div><div><span>Cep</span><b id="h-cash">-</b></div><div><span>Banka</span><b id="h-bank">-</b></div><div><span>Depo</span><b id="h-tank">-</b><u id="b-tank"></u></div></div>
+<main>
+<section class="view" id="v-acik" aria-label="Açık" hidden>
+<div class="grp"><h2>Şu an açık</h2><div class="box" id="onlist"></div></div>
+<div class="grp"><h2>Trainer</h2><div class="box">
 <div class="row"><span><b>Son açılanları hatırla</b><small id="s-keep"></small></span><button class="sw" role="switch" data-f="keep" aria-label="Son açılanları hatırla"></button></div>
+</div></div>
+</section>
+<section class="view" id="v-karakter" aria-label="Karakter" hidden>
+<div class="grp"><h2>Can ve silah</h2><div class="box">
 <div class="row"><span><b>Ölümsüzlük</b><small id="s-god"></small></span><button class="sw" role="switch" data-f="god" aria-label="Ölümsüzlük"></button></div>
 <div class="row"><span><b>Can hep dolu</b><small id="s-health"></small></span><button class="sw" role="switch" data-f="health" aria-label="Can hep dolu"></button></div>
 <div class="row"><span><b>Canı şimdi doldur</b><small>Tek seferlik</small></span><button id="heal">Doldur</button></div>
 <div class="row"><span><b>Sınırsız mermi</b><small id="s-ammo"></small></span><button class="sw" role="switch" data-f="ammo" aria-label="Sınırsız mermi"></button></div>
+<div class="row"><span><b>Dead Eye hep dolu</b><small id="s-focus"></small></span><button class="sw" role="switch" data-f="focus" aria-label="Dead Eye hep dolu"></button></div>
+<div class="row"><span><b>Sınırsız kondisyon</b><small id="s-stamina"></small></span><button class="sw" role="switch" data-f="stamina" aria-label="Sınırsız kondisyon"></button></div>
+</div></div>
+<div class="grp"><h2>Görünüm</h2><div class="box">
+<div class="row"><span><b>Lucia yerine Mandy</b><small id="s-mandy"></small></span><button id="lucia" hidden>Lucia'yı getir</button><button class="sw" role="switch" data-f="mandy" aria-label="Lucia yerine Mandy"></button></div>
+<div class="row"><span><b>Kıyafetsiz</b><small id="s-naked"></small></span><button class="sw" role="switch" data-f="naked" aria-label="Kıyafetsiz"></button></div>
+</div></div>
+</section>
+<section class="view" id="v-araba" aria-label="Araba" hidden>
+<div class="grp"><h2>Sürdüğün araba</h2><div class="box">
 <div class="row"><span><b>Araba ölümsüz</b><small id="s-car"></small></span><button class="sw" role="switch" data-f="car" aria-label="Araba ölümsüz"></button></div>
 <div class="row"><span><b>Takla düzeltme</b><small id="s-flip"></small></span><button class="sw" role="switch" data-f="flip" aria-label="Takla düzeltme"></button></div>
+<div class="row"><span><b>Araba gücü</b><small id="s-power"></small></span><select id="power" aria-label="Araba gücü"><option value="0">Normal</option><option value="1">Modifiyeli</option><option value="2">Hepsi 10</option></select></div>
 <div class="row"><span><b>Bu arabanın nitrosu</b><small id="s-nitfit"></small></span><button id="nitfit">Tak</button></div>
-<div class="row"><span><b>Güçlü nitro</b><small id="s-nitro"></small></span><span class="two" style="align-items:center"><select id="nitx" aria-label="Nitro deposu"><option value="2">2 kat</option><option value="5">5 kat</option><option value="10">10 kat</option></select><button class="sw" role="switch" data-f="nitro" aria-label="Güçlü nitro"></button></span></div>
+<div class="row"><span><b>Güçlü nitro</b><small id="s-nitro"></small></span><span class="two mid"><select id="nitx" aria-label="Nitro deposu"><option value="2">2 kat</option><option value="5">5 kat</option><option value="10">10 kat</option></select><button class="sw" role="switch" data-f="nitro" aria-label="Güçlü nitro"></button></span></div>
 <div class="row"><span><b>Benzin bitmesin</b><small id="s-fuel"></small></span><button class="sw" role="switch" data-f="fuel" aria-label="Benzin bitmesin"></button></div>
 <div class="row"><span><b>Depoyu boşalt</b><small id="s-drain"></small></span><button id="drain">Boşalt</button></div>
 <div class="row"><span><b>Takip cihazını sök</b><small id="s-track"></small></span><button class="sw" role="switch" data-f="track" aria-label="Takip cihazını sök"></button></div>
-<div class="row"><span><b>Dead Eye hep dolu</b><small id="s-focus"></small></span><button class="sw" role="switch" data-f="focus" aria-label="Dead Eye hep dolu"></button></div>
-<div class="row"><span><b>Sınırsız kondisyon</b><small id="s-stamina"></small></span><button class="sw" role="switch" data-f="stamina" aria-label="Sınırsız kondisyon"></button></div>
+<div class="row"><span><b>Araba tamiri</b><small id="s-fix"></small></span><button id="shop">Tamirhaneye git</button></div>
+</div></div>
+<div class="grp"><h2>Araba bul</h2><div class="box">
+<div class="row"><span><b>Kilitli arabaları aç</b><small id="s-unlock"></small></span><button class="sw" role="switch" data-f="unlock" aria-label="Kilitli arabaları aç"></button></div>
+<div class="row wide"><span><b>Araba getir</b><small id="s-bring"></small></span><span class="two"><select id="cars" aria-label="Getirilecek araba"></select><button id="bring">Yanıma getir</button></span></div>
+<div class="row wide"><span><b>Araba çağır</b><small id="s-call"></small></span><span class="two"><select id="models" aria-label="Çağrılacak araba"></select><button id="call">Çağır</button><button id="chg">Arabamla değiştir</button></span></div>
+</div></div>
+<div class="grp"><h2>Radyo</h2><div class="box">
+<div class="row"><span><b>Sonraki şarkı</b><small id="s-next"></small></span><button id="next">Geç</button></div>
+<div class="row wide"><span><b>Şarkı çal</b><small id="s-song"></small></span><span class="two"><input id="song" list="songs" placeholder="Şarkı ya da sanatçı" aria-label="Şarkı ya da sanatçı" autocomplete="off"><datalist id="songs"></datalist><button id="play">Çal</button></span></div>
+</div></div>
+</section>
+<section class="view" id="v-polis" aria-label="Polis" hidden>
+<div class="grp"><h2>Aranma</h2><div class="box">
 <div class="row"><span><b>Aranma yok</b><small id="s-wanted"></small></span><button class="sw" role="switch" data-f="wanted" aria-label="Aranma yok"></button></div>
-<div class="row"><span><b>Jason'ın Criminal Profile'ı</b><small id="s-prof1"></small></span><select id="prof1" aria-label="Jason'ın Criminal Profile'ı"><option value="1">Professional</option><option value="2">Hardened</option><option value="3">Violent</option><option value="4">Psycho</option><option value="5">Irredeemable</option></select></div>
-<div class="row"><span><b>Lucia'nın Criminal Profile'ı</b><small id="s-prof2"></small></span><select id="prof2" aria-label="Lucia'nın Criminal Profile'ı"><option value="1">Professional</option><option value="2">Hardened</option><option value="3">Violent</option><option value="4">Psycho</option><option value="5">Irredeemable</option></select></div>
-<div class="row"><span><b>Criminal Profile sabit kalsın</b><small id="s-profile"></small></span><button class="sw" role="switch" data-f="profile" aria-label="Criminal Profile sabit kalsın"></button></div>
-<div class="row"><span><b>Jason ile Lucia'nın ilişkisi</b><small id="s-rel"></small></span><select id="rel" aria-label="İlişki seviyesi"><option value="1">1/4</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></div>
-<div class="row"><span><b>İlişki sabit kalsın</b><small id="s-relfix"></small></span><button class="sw" role="switch" data-f="relfix" aria-label="İlişki sabit kalsın"></button></div>
 <div class="row"><span><b>Polisi tamamen sil</b><small id="s-police"></small></span><button id="police">Sil</button></div>
 <div class="row"><span><b>Yıldız ekle, azalt</b><small>En çok 5</small></span><span class="two"><button id="down" aria-label="Yıldız azalt">−</button><button id="up" aria-label="Yıldız ekle">+</button></span></div>
-<div class="row"><span><b>Cebini doldur</b><small id="s-cash"></small></span><button id="cash" style="white-space:nowrap">20.000 $</button></div>
+</div></div>
+</section>
+<section class="view" id="v-para" aria-label="Para" hidden>
+<div class="grp"><h2>Cep ve banka</h2><div class="box">
+<div class="row"><span><b>Cebini doldur</b><small id="s-cash"></small></span><button id="cash">20.000 $</button></div>
+<div class="row wide"><span><b>Banka parası</b><small id="s-bank"></small></span><span class="two"><input id="bankn" type="text" inputmode="numeric" placeholder="Örneğin 400000" aria-label="Bankada olacak para" autocomplete="off"><button id="bank">Yap</button></span></div>
 <div class="row"><span><b>Para azalmasın</b><small id="s-money"></small></span><button class="sw" role="switch" data-f="money" aria-label="Para azalmasın"></button></div>
-<div class="row"><span><b>Araba tamiri</b><small id="s-fix"></small></span><button id="shop" style="white-space:nowrap">Tamirhaneye git</button></div>
+</div></div>
+</section>
+<section class="view" id="v-dunya" aria-label="Dünya" hidden>
+<div class="grp"><h2>Işınlan ve uç</h2><div class="box">
 <div class="row wide"><span><b>Işınlan</b><small id="s-go"></small></span><span class="two"><button class="act" id="mark">İşarete git</button><button class="act" id="spot">Burayı kaydet</button><button class="act" id="spotgo">Oraya git</button><button class="act" id="back">Geri dön</button></span></div>
 <div class="row"><span><b>Noclip</b><small id="s-clip"></small></span><button class="sw" role="switch" data-f="clip" aria-label="Noclip"></button></div>
 <div class="row wide" id="keys" hidden><span><small>Basılı tut. Kolda gaz ileri götürür, direksiyon döndürür.</small></span><span class="two"><button data-k="16">Yukarı</button><button data-k="1">İleri</button><button data-k="4">Sola dön</button><button data-k="8">Sağa dön</button><button data-k="32">Aşağı</button><button data-k="2">Geri</button></span></div>
-<div class="row"><span><b>Lucia yerine Mandy</b><small id="s-mandy"></small></span><button id="lucia" hidden style="white-space:nowrap">Lucia'yı getir</button><button class="sw" role="switch" data-f="mandy" aria-label="Lucia yerine Mandy"></button></div>
-<div class="row"><span><b>Kıyafetsiz</b><small id="s-naked"></small></span><button class="sw" role="switch" data-f="naked" aria-label="Kıyafetsiz"></button></div>
+</div></div>
+<div class="grp"><h2>Saat ve hava</h2><div class="box">
 <div class="row"><span><b>Saati ayarla</b><small id="s-clock"></small></span><span class="two"><select id="hour" aria-label="Saat"></select><button id="time">Ayarla</button></span></div>
 <div class="row"><span><b>Saati durdur</b><small id="s-freeze"></small></span><button class="sw" role="switch" data-f="freeze" aria-label="Saati durdur"></button></div>
 <div class="row"><span><b>Hava değişsin</b><small id="s-season"></small></span><button class="sw" role="switch" data-f="season" aria-label="Hava değişsin"></button></div>
+</div></div>
+<div class="grp"><h2>Görüntü</h2><div class="box">
 <div class="row"><span><b>Vinyet yok</b><small>Ekranın kenarları kararmaz</small></span><button class="sw" role="switch" data-f="vig" aria-label="Vinyet yok"></button></div>
 <div class="row"><span><b>Bulanıklık yok</b><small>Uzaklar bulanıklaşmaz</small></span><button class="sw" role="switch" data-f="dof" aria-label="Bulanıklık yok"></button></div>
 <div class="row"><span><b>Işık parlaması yok</b><small>Güneş ve ışıklar mercekte parlamaz</small></span><button class="sw" role="switch" data-f="flare" aria-label="Işık parlaması yok"></button></div>
-</main><script>
-const $=i=>document.getElementById(i),sw=[...document.querySelectorAll(".sw")];let S={},busy=0,keys=0;
+</div></div>
+</section>
+<section class="view" id="v-hikaye" aria-label="Hikâye" hidden>
+<div class="grp"><h2>Criminal Profile</h2><div class="box">
+<div class="row"><span><b>Jason'ın Criminal Profile'ı</b><small id="s-prof1"></small></span><select id="prof1" aria-label="Jason'ın Criminal Profile'ı"><option value="1">Professional</option><option value="2">Hardened</option><option value="3">Violent</option><option value="4">Psycho</option><option value="5">Irredeemable</option></select></div>
+<div class="row"><span><b>Lucia'nın Criminal Profile'ı</b><small id="s-prof2"></small></span><select id="prof2" aria-label="Lucia'nın Criminal Profile'ı"><option value="1">Professional</option><option value="2">Hardened</option><option value="3">Violent</option><option value="4">Psycho</option><option value="5">Irredeemable</option></select></div>
+<div class="row"><span><b>Criminal Profile sabit kalsın</b><small id="s-profile"></small></span><button class="sw" role="switch" data-f="profile" aria-label="Criminal Profile sabit kalsın"></button></div>
+</div></div>
+<div class="grp"><h2>Jason ile Lucia</h2><div class="box">
+<div class="row"><span><b>Jason ile Lucia'nın ilişkisi</b><small id="s-rel"></small></span><select id="rel" aria-label="İlişki seviyesi"><option value="1">1/4</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></div>
+<div class="row"><span><b>İlişki sabit kalsın</b><small id="s-relfix"></small></span><button class="sw" role="switch" data-f="relfix" aria-label="İlişki sabit kalsın"></button></div>
+</div></div>
+</section>
+</main></div><script>
+const $=i=>document.getElementById(i),sw=[...document.querySelectorAll(".sw")];let S={},busy=0,keys=0,SG={};
 const f=n=>Number(n).toLocaleString("tr-TR");
-function show(note){const ok=S.ready;$("msg").textContent=note||S.msg;$("msg").className=ok?"":"bad";
+function show(note){const ok=S.ready;$("msg").textContent=note||S.msg;$("msg").className=note?"bad":ok?"":"wait";
 sw.forEach(b=>{b.setAttribute("aria-checked",!!S[b.dataset.f]);b.disabled=busy});["heal","police","up","down","time","cash"].forEach(i=>$(i).disabled=busy||!ok);const seek=S.scan>=0;$("police").disabled=busy||!ok||seek;
-const nm=n=>n.startsWith("nitro")?"Güçlü nitro":(document.querySelector(`[data-f="${n}"]`)||{ariaLabel:n}).ariaLabel;$("s-keep").textContent=S.crash?`${S.crash==1?"Oyun çöktü":"Konsol çökmüş olabilir"}, hileler sıfırlandı${S.last?`. En son açılan: ${nm(S.last)}`:""}`:!S.keep?"Kapalı. Yeniden açılınca hileler kapalı başlar":S.pend?`${S.pend} hile geri açılıyor`:"Yeniden açılınca hileler geri gelir. Çökme olursa sıfırlanır";
+const nm=n=>n.startsWith("nitro")?"Güçlü nitro":n.startsWith("power")?"Araba gücü":(document.querySelector(`[data-f="${n}"]`)||{ariaLabel:n}).ariaLabel;$("s-keep").textContent=S.crash?`${S.crash==1?"Oyun çöktü":"Konsol çökmüş olabilir"}, hileler sıfırlandı${S.last?`. En son açılan: ${nm(S.last)}`:""}`:!S.keep?"Kapalı. Yeniden açılınca hileler kapalı başlar":S.pend?`${S.pend} hile geri açılıyor`:"Yeniden açılınca hileler geri gelir. Çökme olursa sıfırlanır";
 $("s-police").textContent=seek?"Takip kayıtları aranıyor…":S.heat?`${S.heat} takip kaydı silindi`:"6 yıldızı ve peşini bırakmayan polisi siler";
 $("cash").disabled=busy||!ok||S.cash<0&&!S.empty||S.fill;
 $("s-cash").textContent=S.cash>=0?`Oynadığın karakterin cebinde ${f(S.cash)} $`:S.fill?"Bekliyor: ilk para girince 20.000 $ olacak":S.empty?"Cebi boş. Bas, sonra oyunda biraz para al":"Cep okunamadı";
+{const b=S.bank||[-1,0],w=+$("bankn").value.replace(/\D/g,"");$("s-bank").textContent=b[0]<0?"Banka okunamadı":w>b[1]?`Oyun en çok ${f(b[1])} $ alıyor`:`Bankada ${f(b[0])} $, en çok ${f(b[1])} $`;$("bank").disabled=busy||!ok||b[0]<0||!w||w>b[1]}
 $("s-money").textContent=S.money?S.cash<0?S.empty?"Açık, cebi boş":"Açık, cep okunamadı":`Açık${S.walfix?`, ${f(S.walfix)} kez geri kondu`:""}`:"Kapalı";
 $("s-god").textContent=S.god?(S.god_live==1?S.hp2_max?"Açık, iki karaktere de uygulandı":"Açık, karaktere uygulandı":"Açık, karakter bekleniyor"):"Kapalı";
 const hp=(a,b)=>`${f(Math.round(a))} / ${f(Math.round(b))}`;$("s-health").textContent=S.hp_max?`Can ${hp(S.hp,S.hp_max)}${S.hp2_max?`, diğer karakter ${hp(S.hp2,S.hp2_max)}`:""}`:"Can okunamıyor";
 $("s-ammo").textContent=S.ammo_live?"Açık, karaktere uygulandı":"Mermi normal azalır";
-$("s-flip").textContent=!S.flip?"Kapalı":S.flips?`Araban ters kalınca çevirir, ${f(S.flipok)} kez düzeltti`:"Araban ters kalınca çevirir";
+$("s-flip").textContent=!S.flip?"Kapalı":S.flipok?`Araban ters kalınca çevirir, ${f(S.flipok)} kez düzeltti`:"Araban ters kalınca çevirir";
 $("s-car").textContent=!S.car?"Kapalı":S.car_flag?"Son bindiğin araba ölümsüz":S.donors?"Hazır: bindiğin araba ölümsüz olacak":"Yakında aktarılacak kayıt yok, birazdan yeniden dener";
 if(document.activeElement!==$("nitx"))$("nitx").value=S.nitro_x||2;$("nitx").disabled=busy;$("s-nitro").textContent=S.nitro_now>=0?`Depo %${f(Math.round(S.nitro_now*100))} dolu${S.nitro?`, ${S.nitro_x} kat uzun gider, 4 kat hızlı dolar`:""}`:S.in_car?"Bu arabada nitro yok":"Nitrolu bir arabaya bin";
 $("s-focus").textContent=S.fo_max?`Dead Eye ${f(Math.round(S.fo))} / ${f(Math.round(S.fo_max))}`:"";
@@ -76,6 +156,7 @@ $("s-wanted").textContent=`${S.stars||0} yıldız${S.wanted?", arama da siliniyo
 const R=S.rel||[-1],RN=["Running on Empty","Partners in Crime","Crazy in Love","Hot Together"];const L=S.relfix&&S.relw?S.relw-1:R[1];$("s-relfix").textContent=R[0]<0?"Oyun hazır olunca çalışır":S.relfix?R[4]?"Açık. Hikâye şu an kilitlemiş, bekliyor":R[1]!=L?`Açık. Hikâye şu an ${RN[L]} seviyesine izin vermiyor, bekliyor`:`${RN[L]} kalıyor`:`Açınca ${RN[L]} kalır`;
 $("s-fuel").textContent=S.tank>=0?`Depo %${f(Math.round(S.tank*100))} dolu${S.fuel?", hep dolu kalıyor":""}`:S.fuel?"Hazır: bindiğin arabanın deposu dolacak":S.in_car?"Bu aracın deposu yok":"Kapalı";
 $("nitfit").disabled=!(S.nitfit>=0);$("nitfit").textContent=S.nitfit===1?"Sök":"Tak";$("s-nitfit").textContent=S.nitfit===1?"Takılı. Nitro yanarken sökülmez":S.nitfit===0?"Nitro takar, deposu dolu gelir":S.in_car?"Bu araca takılamıyor":"Yalnızca arabadayken çalışır";$("drain").disabled=!(S.tank>=0);$("s-drain").textContent=S.tank>=0?"Sıfıra indirir, Benzin bitmesin'i kapatır":"Yalnızca arabadayken çalışır";
+{const w=S.power||[0,0],e=$("power");if(document.activeElement!==e)e.value=w[0];e.disabled=busy||!ok;$("s-power").textContent=!w[0]?"Sürdüğün arabayı hızlandırır, inince eski haline döner":w[1]<0?"Eski ayar oyunda kalmış. Oyunu kapatıp açınca düzelir":!w[1]?"Hazır: bindiğin araba güçlenecek":w[0]==2?"Açık. Ekrandaki puanlar da 10 olur":"Açık. Tamirhanenin en üst parçaları kadar"}$("bring").disabled=$("cars").disabled=busy||!$("cars").options.length;$("s-bring").textContent=$("cars").options.length?"Çevredeki boş bir arabayı önüne ışınlar. Sen dururken çalışır":"Çevrede boş araba yok";{const G=S.chg||[0,0,0,0],c=S.call||[0,0,0,0,0],e=$("models"),n=c[2]?([...e.options].find(o=>o.value==c[2])||{text:"Araba"}).text:"";e.disabled=busy||!!c[0];$("call").disabled=busy||!ok||!e.options.length||c[0]==4;$("chg").disabled=busy||!ok||!e.options.length||!G[3]||c[0]==4||!!G[0];$("call").textContent=c[0]&&c[0]<4?"Vazgeç":"Çağır";$("s-call").textContent=c[0]&&c[0]<4&&G[0]&&c[3]?G[2]==2?"Arabada biri daha var, o da insin":G[2]==3?"Biraz kenara çekil, araba oraya gelecek":`${n} hazır. Dur ve in, yerine gelecek`:c[0]==1||c[0]==2?`${n} hazırlanıyor`:c[0]==3?c[3]?`${n} geldi. Dur, önüne çıkacak`:`${n} yolda. 200-300 metre sür`:c[0]==4?"Trafik eski haline dönüyor":c[1]>0?G[1]?"Değişti":"Geldi, önünde":c[1]<0?"Gelmedi. Başka bir sokakta bir daha dene":"Çevrede olmayan arabayı da getirir. Çağırınca biraz sürmen gerekir"}{const x=SG[$("song").value],h=S.station>=0&&S.station!==16&&S.station!==20;$("play").disabled=busy||!x||!h||!!S.want;$("s-song").textContent=S.want?"Aranıyor, birkaç saniye sürer":!h?(S.station<0?"Önce arabada radyoyu aç":"Bu istasyon yalnız konuşma, müzik çalan birine geç"):S.wres<0?"Olmadı, bir daha dene":"Hangi istasyondaysan orada çalar"}$("next").disabled=busy||!S.radio;$("s-next").textContent=S.next?"Arada haber var, o da geçiliyor":S.radio?"Dinlediğin istasyonda sıradakine geçer":"Arabada radyo açıkken çalışır";$("s-unlock").textContent=S.unlock?S.opened?`Açık, ${f(S.opened)} arabanın kilidi açıldı`:"Açık: yaklaştığın arabaların kilidi açılır":S.locked>0?`Yakınında ${f(S.locked)} kilitli araba var`:"Çalınamaz denen sahipli arabalar da açılır";
 const TK=["","Basit takip cihazı","Takip cihazı","Gelişmiş takip cihazı","Takip cihazı","Askeri takip cihazı"];$("s-track").textContent=S.trkoff>0?`${TK[S.trkoff]} söküldü`:S.trk>0?S.track?`${TK[S.trk]} sökülemedi`:`Bu arabada ${TK[S.trk].toLocaleLowerCase("tr")} var`:S.trk==0?"Bu arabada takip cihazı yok":S.track?"Hazır: bindiğin arabadan söker":"Kapalı";
 const PN=["Professional","Hardened","Violent","Psycho","Irredeemable"],pv=i=>{const v=(S.score||[])[i],t=(S.tstate||[])[i];return v===undefined||v>100?-1:t==3?4:v>-11?0:v>-41?1:v>-71?2:3};[0,1].forEach(i=>{const e=$("prof"+(i+1)),l=pv(i);if(document.activeElement!==e)e.value=l<0?"":l+1;e.disabled=busy||l<0;$("s-prof"+(i+1)).textContent=l<0?"Oyun hazır olunca görünür":l==4?"Oyunda kalıcı sayılır, buradan geri alınır":`Puan ${f(Math.round(S.score[i]))}`});
 if(document.activeElement!==$("rel"))$("rel").value=R[0]<0?"":R[1]+1;$("rel").disabled=busy||R[0]<0||!!R[4];$("s-rel").textContent=R[0]<0?"Oyun hazır olunca görünür":R[4]?"Hikâye şu an kilitlemiş, değiştirilemez":`${RN[R[1]]}, ${R[0]} puan${R[2]>0||R[3]<100?`. Hikâye şu an ${R[2]}-${R[3]} arasına izin veriyor`:""}`;
@@ -84,19 +165,42 @@ const c=S.clock||[-1,0];$("s-clock").textContent=c[0]<0?"Saat okunamıyor":`Oyun
 $("s-go").textContent=S.go[0]?"Işınlanıyor, zemin yükleniyor":S.go[3]?"Zemin yüklenmedi, eski yerine döndün":!S.in_car?"Yalnızca arabadayken çalışır":S.mark?"Haritada işaret var":"Haritaya işaret koy ya da bir yer kaydet";$("mark").disabled=!S.mark||!S.in_car;$("spotgo").disabled=!S.spot||!S.in_car;$("back").disabled=!S.back||!S.in_car;
 $("s-fix").textContent=!S.in_car?"Yalnızca arabadayken çalışır":S.dent>0?`Kaporta %${f(Math.round(S.dent*100))} ezik. Arabayı en yakın bilinen tamirhanenin önüne götürür`:"Arabayı en yakın bilinen tamirhanenin önüne götürür";$("shop").disabled=!S.in_car||!!S.clip;
 $("s-clip").textContent=S.clip?"Açık. Duvarlardan geçersin, kapatınca araba düşer":S.in_car?"Arabayla uçar, duvarlardan geçer":"Yalnızca arabadayken çalışır";$("keys").hidden=!S.clip;if(!S.clip)keys=0;document.querySelector('[data-f=clip]').disabled=busy||!S.clip&&!S.in_car;$("s-mandy").textContent=S.mandy?!S.worn?"Açık. Lucia'ya geçince devam eder":S.worn>25&&S.head>1?"Açık, Mandy üstünde":S.near?"Hazır: şimdi Lucia'nın kıyafetini değiştir":"Yüzü yükleniyor. Sokakta biraz bekle, hazır olunca burada yazar":S.mix?`Kapalı. Kayıtta Mandy'den ${S.mix} parça kalmış`:S.worn>5?"Kapalı. Kıyafeti değiştir, Lucia geri gelir":"Kapalı";$("lucia").hidden=!!S.mandy||!S.mix;$("lucia").disabled=busy||!ok;
-$("s-naked").textContent=S.naked?"Açık: giyilen yalnız temel beden":"Kapalı";$("s-season").textContent=S.season?`Hava oyundaki aya göre değişir (şu an ${["kış","ilkbahar","yaz","sonbahar"][S.season_now]||"?"})`:"Hava hikâyenin sabitlediği mevsimde";$("s-freeze").textContent=S.freeze?"Oyunun saati duruyor":"Saat normal ilerliyor"}
+$("s-naked").textContent=S.naked?"Açık: giyilen yalnız temel beden":"Kapalı";$("s-season").textContent=S.season?`Hava oyundaki aya göre değişir (şu an ${["kış","ilkbahar","yaz","sonbahar"][S.season_now]||"?"})`:"Hava hikâyenin sabitlediği mevsimde";$("s-freeze").textContent=S.freeze?"Oyunun saati duruyor":"Saat normal ilerliyor";hud()}
+const views=[...document.querySelectorAll(".view")],tabs=[...document.querySelectorAll("nav button")];let onkey="-";
+function tab(v,keep){if(!views.some(x=>x.id=="v-"+v))v="acik";views.forEach(x=>x.hidden=x.id!="v-"+v);tabs.forEach(b=>b.dataset.v==v?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));if(!keep){try{localStorage.tab=v}catch(_){}scrollTo(0,Math.min(scrollY,$("wrap").offsetTop))}}
+tabs.forEach(b=>b.onclick=()=>tab(b.dataset.v));{let v="acik";try{v=localStorage.tab||v}catch(_){}tab(v,1)}
+/* the sky over the city follows the clock of the game: hour, colour above, colour at the horizon */
+const SKY=[[0,"0f0d2e","2f2266"],[5,"1a1545","4f2c78"],[6.5,"3a2a72","f58b7c"],[9,"1d5a92","74bccb"],[16,"1b568e","7fc4c8"],[18.5,"4a2a7c","ff8f6b"],[20,"3a1f66","e0578c"],[21.5,"17133f","4a2a72"],[24,"0f0d2e","2f2266"]];
+function sky(h){let i=1;while(SKY[i][0]<h)i++;const a=SKY[i-1],b=SKY[i],t=(h-a[0])/(b[0]-a[0]),m=k=>"rgb("+[0,2,4].map(j=>{const n=x=>parseInt(x[k].slice(j,j+2),16);return Math.round(n(a)+(n(b)-n(a))*t)})+")";$("sky").style.background=`linear-gradient(${m(1)} 15%,${m(2)} 94%,#1c1733 94%)`;
+const day=h>6&&h<20,p=day?(h-6)/14:((h+4)%24)/10;$("orb").className=day?"":"moon";$("orb").style.setProperty("--p",p);$("orb").style.top=70-160*p*(1-p)+"%"}
+function hud(){const c=S.clock||[-1,0],pc=(e,v)=>$(e).style.setProperty("--w",Math.max(0,Math.min(100,v))+"%");$("clock").textContent=c[0]<0?"":`${String(c[0]).padStart(2,"0")}:${String(c[1]).padStart(2,"0")}`;if(c[0]>=0)sky(c[0]+c[1]/60);
+[...$("stars").children].forEach((x,i)=>x.setAttribute("class",i<(S.stars||0)?"lit":""));$("stars").setAttribute("aria-label",`${S.stars||0} yıldız`);
+const hp=S.hp_max?Math.round(100*S.hp/S.hp_max):-1;$("h-hp").textContent=hp<0?"-":"%"+hp;pc("b-hp",hp);$("h-cash").textContent=S.cash>=0?f(S.cash)+" $":S.empty?"0 $":"-";$("h-bank").textContent=S.bank&&S.bank[0]>=0?f(S.bank[0])+" $":"-";
+const t=S.tank>=0?Math.round(S.tank*100):-1;$("h-tank").textContent=t>=0?"%"+t:S.in_car?"Yok":"Yaya";pc("b-tank",t);
+const on=sw.filter(b=>S[b.dataset.f]&&b.dataset.f!="keep").map(b=>[b.dataset.f,b.getAttribute("aria-label"),b.closest(".view").id.slice(2)]),w=S.power&&S.power[0];if(w)on.push(["power1","Araba gücü: "+(w==2?"Hepsi 10":"Modifiyeli"),"araba"]);
+tabs.forEach(b=>{const v=b.dataset.v,n=v=="acik"?on.length:on.filter(x=>x[2]==v).length;b.lastElementChild.textContent=n||""});
+const k=on.map(x=>x[1]).join();if(k!=onkey){onkey=k;$("onlist").replaceChildren(...(on.length?on.map(([a,n,v])=>{const r=document.createElement("div"),s=document.createElement("span"),b=document.createElement("b"),m=document.createElement("small"),x=document.createElement("button");r.className="row";b.textContent=n;m.textContent=tabs.find(t=>t.dataset.v==v).children[1].textContent;x.textContent="Kapat";x.setAttribute("aria-label",n+" kapat");x.onclick=()=>go(`/api/${a}/0`,1);s.append(b,m);r.append(s,x);return r}):[Object.assign(document.createElement("div"),{className:"none",textContent:"Açık hile yok. Bir bölüm seçip istediğini aç."})]))}
+$("onlist").querySelectorAll("button").forEach(b=>b.disabled=!!busy)}
 let miss=0;const cut=ms=>window.AbortSignal&&AbortSignal.timeout?{signal:AbortSignal.timeout(ms)}:{};
-function draw(m){try{show(m)}catch(e){$("msg").textContent="Sayfada hata: "+e.message;$("msg").className="bad";if(!busy)document.querySelectorAll("button,select").forEach(b=>b.disabled=false)}}
-async function go(u,post,note){let r;if(post){busy=1;draw(note)}try{r=await(await fetch(u,post?{method:"POST",headers:{"X-Trainer":"1"},...cut(15000)}:cut(5000))).json()}
+let last=["",0];/* a failure stays readable for 4 s, the page asks every 2 s */
+function draw(m){if(m)last=[m,Date.now()+4000];else if(Date.now()<last[1])m=last[0];if(!S.go)return;try{show(m)}catch(e){$("msg").textContent="Sayfada hata: "+e.message;$("msg").className="bad";if(!busy)document.querySelectorAll("button,select").forEach(b=>b.disabled=false)}}
+async function go(u,post,note){let r;if(post){busy=1;last=["",0];draw(note)}try{r=await(await fetch(u,post?{method:"POST",headers:{"X-Trainer":"1"},...cut(15000)}:cut(5000))).json()}
 catch(e){busy=0;draw("");if(post||++miss>3){$("msg").textContent="Trainer yanıt vermiyor, yeniden deniyor";$("msg").className="bad"}return}
 S=r;busy=miss=0;draw(post&&S.res<0?"Yapılamadı, bir daha dene":"")}
 const key=()=>fetch(`/api/clip/key/${keys}`,{method:"POST",headers:{"X-Trainer":"1"}}).catch(()=>{});
 document.querySelectorAll("#keys button").forEach(b=>{const k=+b.dataset.k,up=()=>{b.classList.remove("down");if(keys&k){keys&=~k;key()}};b.onpointerdown=e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId)}catch(_){}b.classList.add("down");keys|=k;key()};b.onpointerup=b.onpointercancel=b.onlostpointercapture=up;b.oncontextmenu=e=>e.preventDefault()});
 setInterval(()=>{if(keys&&S.clip)key()},150);
 sw.forEach(b=>b.onclick=()=>go(`/api/${b.dataset.f}/${S[b.dataset.f]?0:1}`,1));
-[1,2].forEach(i=>$("prof"+i).onchange=()=>{const e=$("prof"+i),v=e.value;e.blur();if(v)go(`/api/prof/${i}/${v}`,1)});$("rel").onchange=()=>{const v=$("rel").value;$("rel").blur();if(v)go(`/api/rel/${v}`,1)};$("nitx").onchange=()=>{const v=$("nitx").value;$("nitx").blur();go(`/api/nitro${v}/1`,1)};$("heal").onclick=()=>go("/api/heal",1);$("lucia").onclick=()=>go("/api/mandy/0",1);$("mark").onclick=()=>go("/api/mark",1);$("spot").onclick=()=>go("/api/spot",1);$("spotgo").onclick=()=>go("/api/spotgo",1);$("back").onclick=()=>go("/api/back",1);$("shop").onclick=()=>go("/api/shop",1);$("police").onclick=()=>go("/api/police",1);$("cash").onclick=()=>go("/api/cash",1);$("up").onclick=()=>go("/api/star/up",1);$("down").onclick=()=>go("/api/star/down",1);
+[1,2].forEach(i=>$("prof"+i).onchange=()=>{const e=$("prof"+i),v=e.value;e.blur();if(v)go(`/api/prof/${i}/${v}`,1)});$("rel").onchange=()=>{const v=$("rel").value;$("rel").blur();if(v)go(`/api/rel/${v}`,1)};$("power").onchange=()=>{const v=$("power").value;$("power").blur();go(+v?`/api/power${v}/1`:"/api/power1/0",1)};$("nitx").onchange=()=>{const v=$("nitx").value;$("nitx").blur();go(`/api/nitro${v}/1`,1)};$("heal").onclick=()=>go("/api/heal",1);$("lucia").onclick=()=>go("/api/mandy/0",1);$("mark").onclick=()=>go("/api/mark",1);$("spot").onclick=()=>go("/api/spot",1);$("spotgo").onclick=()=>go("/api/spotgo",1);$("back").onclick=()=>go("/api/back",1);$("shop").onclick=()=>go("/api/shop",1);$("police").onclick=()=>go("/api/police",1);$("cash").onclick=()=>go("/api/cash",1);$("bankn").oninput=()=>draw("");$("bank").onclick=()=>{const w=+$("bankn").value.replace(/\D/g,"");$("bankn").blur();if(w)go("/api/bank/"+w,1)};$("up").onclick=()=>go("/api/star/up",1);$("down").onclick=()=>go("/api/star/down",1);
 for(let h=0;h<24;h++){const o=document.createElement("option");o.value=String(h).padStart(2,"0");o.textContent=o.value+":00";o.selected=h==12;$("hour").append(o)}
-$("nitfit").onclick=()=>go("/api/nitfit/"+(S.nitfit===1?0:1),1);$("drain").onclick=()=>go("/api/drain",1);
+$("nitfit").onclick=()=>go("/api/nitfit/"+(S.nitfit===1?0:1),1);$("drain").onclick=()=>go("/api/drain",1);$("next").onclick=()=>go("/api/next",1);
+const cars=async()=>{const e=$("cars");if(document.hidden||document.activeElement===e)return;try{const l=await(await fetch("/api/cars",cut(5000))).json(),v=e.value;e.replaceChildren(...l.map(([h,n,c,d])=>new Option(`${n}, ${d} m`,h)));if(l.some(x=>x[0]==v))e.value=v}catch(_){}};cars();setInterval(cars,5000);
+(async()=>{for(;;){try{const l=await(await fetch("/api/songs",cut(8000))).json(),o=[];for(const[ad,L]of l)for(const[n,t,a]of L){const k=`${t} – ${a} (${ad})`;SG[k]=[n];o.push(new Option(k))}$("songs").replaceChildren(...o.map(x=>{const e=document.createElement("option");e.value=x.text;return e}));return}catch(_){await new Promise(r=>setTimeout(r,3000))}}})();
+(async()=>{for(;;){try{const l=await(await fetch("/api/models",cut(8000))).json(),n={};const LX=[3145241962,3612858749,2364918497,1141395928,1323778901,2018678165,960812448,272929391,2072687711,3847255899,461465043,1456336509,686471183,3615380086],o=l.sort((a,b)=>a[1].localeCompare(b[1],"tr")).map(([h,a])=>[h,new Option(n[a]=n[a]?a+" (2)":a,h,h==LX[0],h==LX[0])]),gr=(t,k)=>{const g=document.createElement("optgroup");g.label=t;g.append(...o.filter(([h])=>LX.includes(h)==k).map(x=>x[1]));return g};$("models").replaceChildren(gr("Lüks ve spor",true),gr("Diğerleri",false));draw("");return}catch(_){await new Promise(r=>setTimeout(r,3000))}}})();
+$("chg").onclick=()=>{const c=S.call||[0],v=c[0]?c[2]:$("models").value;$("models").blur();go("/api/change/"+v,1)};
+$("call").onclick=()=>{const c=S.call||[0],v=$("models").value;$("models").blur();go("/api/call/"+(c[0]?0:v),1)};
+$("song").oninput=()=>draw("");$("play").onclick=()=>{const x=SG[$("song").value];if(x)go("/api/play/"+x[0],1)};
+$("bring").onclick=()=>{const v=$("cars").value;$("cars").blur();if(v)go("/api/bring/"+v,1)};
 $("time").onclick=()=>go(`/api/time/${$("hour").value}`,1);
 go("/api/state");setInterval(()=>busy||document.hidden||go("/api/state"),2000);
 </script></body></html>
