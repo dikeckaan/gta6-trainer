@@ -254,3 +254,10 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Göçüğün şekli arabanın parçalarında ve onların gösterdiği kayıtlarda (üç adım, ilk 1 KB) bulunamadı. Büyük ihtimalle yalnız ekran kartına açık bellekte (0xFB…, 3,9 GB, korumasında okuma yok).
 - Yazınca görüntüyü DEĞİŞTİRMEYEN kırık listesi: arabanın 0x9 parçası (vt 0xA26C658), +0x30..+0x3D 14 parçanın hasarı (bayt), +0x44 sağlam olanların maskesi (hepsi 0x3FFF), +0x40 olan ve sağlam olanlar, +0x18 bit 0x200 kırık var. 200 arabada tuttu, belki camlar. Dakikalarca 5 saniyede bir onarılıp kırıldı, değerler tuttu ama oyuncu ekranda hiçbir değişiklik görmedi; düğmeleri kaldırıldı.
 - Karıştırma: 0x11 parçasının yeniden oluşması ve 0x28 listesindeki bayt tamirle ilgili değil, ikinci tamirde değişmediler.
+- 2026-12-27, göçüğü önlemek için denenenler. Hepsinde deneme açıkken oyuncu arabanın ezildiğini gördü, hepsi geri alındı:
+  - 0x9 +0x18 bit 4, 6, 17, 38, 40 kapalı: göçük oluyor, yalnız ezik oranı 0'da kalıyor (biri ölçümü durduruyor).
+  - Araba +0x20 = model kaydı (vt 0xA3145F8, aynı modeldeki arabalarda ortak). Çarpanları +0x218, +0x21C, +0x220, +0x22C, +0x230, +0x234 0,01 yapıldı: etkisi yok.
+  - Hasar bayrağı kaydı (0x1C +0x10) 0x10FB yapıldı (oyun eşyalarda 0x52 ve 0x1010 kullanıyor): etkisi yok.
+- Aynı gün okunabilir belleğin tamamı (6,5 GB) temiz, ezik ve tamirden sonra kopyalanıp karşılaştırıldı. Arabanın 66 parçasında temizde aynı, ezikte farklı kalan yalnız ezik oranı ile 0x9'daki kırık listesi. Tam tamir anında boşalan büyük bir kayıt da yok.
+  Göçük şekli bu yüzden büyük ihtimalle ekran kartının okunamayan belleğinde. Tek tuşla tamir veriyle yapılamadı.
+- Karıştırma: 0x10D5040000'daki 16 MB'lık doku (nötr 808000FF) göçük değil: temiz arabada da desenli, araba giderken parça parça siliniyor. 0x1A +0x1CC darbe sayacı değil, 44'te takılı kaldı.
