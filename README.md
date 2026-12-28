@@ -334,6 +334,15 @@ Konsol uykuya geçince trainer'ın 6171 sayfası ölüyor, program ise hileler a
 - Gardıropta bornozu seçince Jason'a oyunun başka bir hazır kıyafetini giydirir. Oyunda denendi. Özel kıyafet 4-6 (2026-12-27) `kiyafetler.md`'deki hazır takımlardan eklendi, henüz oyunda denenmedi.
 - Nasıl çalıştığı ve nasıl bulunduğu: [docs/gardirop-degistirme.md](docs/gardirop-degistirme.md). Okuma aracı `gardirop.py`, testi `robetest.py`.
 
+## Kıyafetsiz (2026-12-28)
+
+- Artık Malice'ın "No clothing" mantığıyla çalışır (`ps5-malice/MaliceMenu/src/noclothing.c`, VI-Patch "No clothing" v1.1 by ZiZc3, aynı sürüm PPSA01547 01.003.001). İşi oyunun kendisi yapar; ped'in giyilen parça listesine bu yüzden hiç yazılmaz. `kisi.c` içindeki `KI_NAKED` modu oyunun görünüş isteği API'sini çağırır:
+  üstündekiler bir istek yuvasına yedeklenir (`FILL` mod 2; yuva `+0x60` = `0x80|ped indeksi`), yalnız beden isteği (`FILL` mod 0) hazırlanıp uygulanır; kapatınca yedek yeniden uygulanır. `cs_mandy` modelinde kapatınca kendi kıyafeti `0x8241E9C0` uygulanır ve soyunurken beden parçası `0xDE172CC1` + dokuz giysi yuvası `0x44E21C90` (base) yazılır. Yerler Malice'taki gibi: `ALLOC 0x277D8F0`, `FILL 0x32E0600`, `SET_ITEM 0x5B2C930`, `APPLY 0x5B3F720`, `FREE 0x32DFEE0`, yuvalar `0xB061E20` (192), görünüş kilidi `0xB054400`, ped havuzu `0xDC092B0`.
+- Sayfada artık aç/kapa anahtarı değil, iki ayrı düğme var: **Jason'ı soy** ve **Lucia'yı soy**. Basınca o karakterin kıyafetleri çıkar, düğme **Jason'ı giydir** / **Lucia'yı giydir** olur; tekrar basınca o karakterin kıyafetleri geri gelir. İki karakter ayrı ayrı soyulabilir (her ped'in kendi yedek isteği, `+0x60` = `0x80|havuz indeksi`). Diğer karakterin ped'i önce `other()` ile (ana karakter bayrakları varsa), yoksa envanter kökü anahtarından (Lucia `0xDEA71BFA`, Jason `0xD07C7F8D`, ped havuzu taranır) bulunur. API: `POST /api/naked/<kim>/<1|0>` (kim 0 Jason, 1 Lucia; 1 soy, 0 giydir); eski `/api/naked/1` ve `/api/naked/0` o an oynanan karaktere çalışır. Durumdaki `naked` artık bit maskesi: 1 Jason, 2 Lucia.
+- Eski yöntem her `/api/state` isteğinde `robe(-1)` çağırdığı için onu hemen geri kapatıyordu; `robe(-1)` artık yalnızca bakar, kıyafeti geri giydirmez. `quit`/`swap` iki karakteri de giydirir.
+- Mac'te sahte bellekle sınandı: `python3 -I nclothestest.py` (39 deneme: iki karakter ayrı soyunup giyinme, ikinci kez açma, başka yedeğe dokunmama, hata yolları, Mandy). Oyunda henüz denenmedi.
+- Valentina açıkken yine çalışmaz; Bornozun yerine giy'deki 7 seçeneği o an oynanan karakteri soyar.
+
 ## Silah kodları (2026-12-27, yalnız okundu)
 
 - Eldeki silah: envanter (0x26 bileşeni +0x18) +0x400 = silah kaydının kimliği. 0x19 bileşeni +0x1C8 aynı kimlik, +0x1B8 silahın kodu. Silah değişince ikisi birlikte değişti.

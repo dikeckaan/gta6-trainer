@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
@@ -24,7 +25,6 @@
 #include <ps5/mdbg.h>
 #include "page.h"
 #include "ptwalk_checked.h"
-#include "naked.h"
 #include "cars.h"
 #include "radio.h"
 #include "keys.h"
@@ -1241,7 +1241,7 @@ enum { SP_NODBG = 1, SP_OTHER, SP_ROOM, SP_PAUSED, SP_NO }; /* why it could not 
 static struct { int st, pid, why, asked, blob; unsigned t0, t, bad; } g_rm; /* the piece: st 0 not there, 1 on its way in, 2 at work, 3 on its way out */
 static struct { int st, why; unsigned t0, t; uint64_t old[2]; int oldpid; float dist; uint64_t key; } g_mk; /* the car: st 1 asked for, 2 the game is at it, 4 over */
 static struct { uint32_t want, clear, repair; int on; } g_po; /* the police: what the piece was told, and whether it still holds something */
-static struct { int st, pid, mode, res; unsigned t; uint64_t key, now, lead[2], mine[2]; } g_ki; static struct { uint32_t n, noff, set[KI_SET][2], off[KI_OFF]; int res; } g_giy; /* becoming somebody else: st 1 asked for, 2 the game is at it; res one of KI_, now who he is; blob above: 1 when kisi.c is in, not araba.c */
+static struct { int st, pid, mode, res; unsigned t; uint64_t key, now, lead[2], mine[2], target; } g_ki; static struct { uint32_t n, noff, set[KI_SET][2], off[KI_OFF]; int res; } g_giy; /* becoming somebody else: st 1 asked for, 2 the game is at it; res one of KI_, now who he is; blob above: 1 when kisi.c is in, not araba.c */
 static uint64_t allkey(uint32_t h) { for (unsigned i = 0; i < sizeof ALLK / sizeof *ALLK; i++) if (ALLK[i].h == h) return ALLK[i].k; return key_of(h); }
 static int sp_port(int port) {
     struct sockaddr_in a; struct timeval tv = {2, 0}; int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return -1;
@@ -1360,7 +1360,7 @@ static void sp_ride(void) {
 }
 #define KI_AT(f) (g_base + AR_ROOM + AR_MAIL + offsetof(Kisi, f))
 static int ki_ask(uint64_t key, int mode) {
-    uint64_t p; if (g_ki.st) return 0; if (attach() || rd(g_base + AR_PED, &p, 8) || !p || (mode == KI_SELF ? !g_ki.lead[0] && !g_ki.lead[1] : !key)) return -1;
+    uint64_t p; if (g_ki.st) return 0; if (attach() || rd(g_base + AR_PED, &p, 8) || !p || (mode == KI_SELF ? !g_ki.lead[0] && !g_ki.lead[1] : mode == KI_NAKED ? 0 : !key)) return -1;
     g_ki.st = 1; g_ki.pid = g_pid; g_ki.mode = mode; g_ki.key = key; if (mode == KI_WEAR) g_giy.res = 0; else g_ki.res = 0; g_ki.t = now_ms(); te_new(); return 0;
 }
 static void ki_fail(void) { g_ki.st = 0; if (g_ki.mode == KI_WEAR) g_giy.res = KI_FAILED; else g_ki.res = KI_FAILED; }
@@ -1370,7 +1370,8 @@ static void sp_kisi(void) {
         memset(&k, 0, sizeof k); k.mode = (uint32_t)g_ki.mode; k.key = g_ki.key; memcpy(k.lead, g_ki.lead, 16); memcpy(k.mine, g_ki.mine, 16);
         k.n = g_giy.n; k.noff = g_giy.noff; memcpy(k.set, g_giy.set, sizeof k.set); memcpy(k.off, g_giy.off, sizeof k.off);
         if (g_ki.mode == KI_WEAR && sp_put(KI_AT(n), &k.n, sizeof k - offsetof(Kisi, n))) { if (t - g_ki.t > 30000) { g_ki.st = 0; g_giy.res = KI_FAILED; } return; }
-        if (!sp_put(KI_AT(key), &k.key, 8) && !sp_put(KI_AT(mode), &k.mode, 4) && !sp_put(KI_AT(lead), k.lead, 32) && !sp_put(KI_AT(state), &st, 4)) { g_ki.st = 2; g_ki.t = now_ms(); }
+        if (!sp_put(KI_AT(key), &k.key, 8) && !sp_put(KI_AT(mode), &k.mode, 4) && !sp_put(KI_AT(lead), k.lead, 32) &&
+            (g_ki.mode != KI_NAKED || !sp_put(KI_AT(target), &g_ki.target, 8)) && !sp_put(KI_AT(state), &st, 4)) { g_ki.st = 2; g_ki.t = now_ms(); }
         else if (t - g_ki.t > 30000) ki_fail();
         return;
     }
@@ -1378,6 +1379,7 @@ static void sp_kisi(void) {
     if (k.state < KI_DONE && t - g_ki.t < (k.state == KI_ASKED ? 6000u : 30000u)) return;
     if (k.state < KI_DONE) { st = 0; sp_put(KI_AT(state), &st, 4); }
     if (g_ki.mode == KI_WEAR) { g_giy.res = k.state < KI_DONE ? KI_FAILED : (int)k.state; g_ki.st = 0; return; }
+    if (g_ki.mode == KI_NAKED) { g_ki.res = k.state < KI_DONE ? KI_FAILED : (int)k.state; g_ki.st = 0; return; }
     g_ki.res = k.state < KI_DONE ? KI_FAILED : (int)k.state; g_ki.st = 0; memcpy(g_ki.lead, k.lead, 16); memcpy(g_ki.mine, k.mine, 16);
     if (k.state == KI_DONE && g_ki.mode != KI_BESIDE) g_ki.now = g_ki.mode == KI_SELF ? 0 : g_ki.key;
     if (k.state == KI_NOLEAD) { memset(g_ki.lead, 0, 16); memset(g_ki.mine, 0, 16); g_ki.now = 0; }
@@ -2291,6 +2293,7 @@ static uint64_t model_of(uint32_t num) {
 #define BASE 0x8B4B1299u
 #define VT_WORN 0xA0A61A0ull
 #define ID_LUCIA 0xDEA71BFAu
+#define ID_JASON 0xD07C7F8Du /* his inventory root key, read 2026-12-28; is_lucia only knows hers */
 #define NM 37
 #define NW 35 /* how many of MANDY are written: the last two are never put on (not even on 2026-12-26, when the face had come), and after some loads BASE has room for only 35 */
 #define FIT_FILE "/data/gta6-trainer-lucia-base.bin"
@@ -2367,13 +2370,13 @@ static int mandy(int want) { /* 1 Mandy, 2 Valentina, 0 off (also takes out what
  * the clothes; when one is chosen the game puts its parts on top of the body (watched on 2026-12-27). So the bathrobe's record and that
  * of another whole outfit of Jason's change places: room, count and list (+0x48, 16 bytes). Every list keeps one owner, and no
  * list but these is ever written, with nothing but the parts below. Outfits 4-6 come from kiyafetler.md (their owner is only a
- * guess from the table's order); 4 shares a part with the bathrobe. 7 is not a row: it is the naked mode (Kıyafetsiz) with the watch
- * part kept (see naked.h), and it is reported as 7 while on_naked is set. Writing the watch into the bathrobe's own list froze the
- * game; an empty outfit did nothing; 16BA2BBD turned out to be a row the game reuses. */
+ * guess from the table's order); 4 shares a part with the bathrobe. 7 is not a row: it is the naked mode (Kıyafetsiz), and it is
+ * reported as 7 while on_naked is set. Writing the watch into the bathrobe's own list froze the game; an empty outfit did
+ * nothing; 16BA2BBD turned out to be a row the game reuses. */
 #define NR 7
 static const struct { uint32_t name, n, part[6][2]; } ROBE[NR] = {{0x05680749, 2, {{0x4F177835, 0x44E21C90}, {0x833EC767, 0x44E21C90}}}, {0x5BE7B61B, 4, {{0xD7C83D79, 0x44E21C90}, {0x8BCE12E0, 0x44E21C90}, {0xD4D246B1, 0x1E2F0834}, {0xB984D559, 0x44E21C90}}}, {0x27BED816, 6, {{0x04FE4273, 0x44E21C90}, {0x3CA5F7B6, 0x44E21C90}, {0x84CDE3A0, 0x44E21C90}, {0xAD72FB7E, 0x44E21C90}, {0xD28A15AB, 0x44E21C90}, {0xF8B8A182, 0x44E21C90}}}, {0x757D6946, 5, {{0x04FE4273, 0x44E21C90}, {0x3CA5F7B6, 0x44E21C90}, {0x84CDE3A0, 0x44E21C90}, {0xAD72FB7E, 0x44E21C90}, {0xD28A15AB, 0x44E21C90}}}, {0x873B0CC1, 2, {{0x4A19048D, 0x44E21C90}, {0x4F177835, 0x44E21C90}}}, {0x3E9BF9B4, 2, {{0x31747345, 0x44E21C90}, {0x4FD679C7, 0x44E21C90}}}, {0x7BCA8030, 1, {{0xD62D0676, 0x44E21C90}}}};
-static int g_robe = -1; /* whose clothes the bathrobe has: 0 its own, 1.. another's, -1 not found. 7 (reported) is the naked mode with the watch kept */
-static int on_naked;
+static int g_robe = -1; /* whose clothes the bathrobe has: 0 its own, 1.. another's, -1 not found. 7 (reported) is the naked mode */
+static int on_naked[2]; /* 0 Jason, 1 Lucia: the character the clothes are off */
 static int naked(int want);
 static int set_put(uint64_t a, uint64_t v) { /* room and count (+0x48) or the list (+0x50) of a set */
     uint8_t line[64]; uint64_t back, o = a - g_base - (VA_SETS + 4); if (o >= 0x80 * 192 || (o % 0x80 != 0x48 && o % 0x80 != 0x50) || player() || !same_player()) return -1;
@@ -2392,14 +2395,14 @@ static int robe_like(const uint32_t (*l)[2], uint32_t n, int j) { /* how many of
     int m = 0; for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < ROBE[j].n; k++) m += !memcmp(l[i], ROBE[j].part[k], 8);
     return m;
 }
-static int robe(int want) { /* 0 its own clothes, 1.. another outfit's, 7 the naked mode (Kıyafetsiz) with the watch kept, -1 only look.
+static int robe(int want) { /* 0 its own clothes, 1.. another outfit's, 7 the naked mode (Kıyafetsiz), -1 only look.
     The game changes the list of the outfit that is worn (on 2026-12-27 it took one part out), so an outfit is known by most of its
     parts, and is made whole again when it goes back. Writing the watch into the bathrobe's own list froze the game (2026-12-27);
     the empty outfit did nothing, so 7 goes through the naked mode instead. */
     static uint8_t t[4 + 0x80 * 192]; uint64_t r[NR] = {0}, v[NR][2]; uint32_t n, l[NR][64][2], c[NR], room[NR]; int on = 0; g_robe = -1;
     if (want > 7 || player() || rd(g_base + VA_SETS, t, sizeof t)) return -1;
     if (want == 7) return naked(1) < 0 ? -1 : 0;
-    if (on_naked && naked(0) < 0) return -1;
+    if (want >= 0 && (on_naked[0] || on_naked[1]) && naked(0) < 0) return -1; /* only look must not turn the clothes back on: the page asks on every state */
     memcpy(&n, t, 4); if (n != 192) return -1;
     for (uint32_t i = 0; i < n; i++) {
         const uint8_t *q = t + 4 + 0x80 * i; uint32_t h, kind; memcpy(&h, q + 0x10, 4); memcpy(&kind, q + 0x60, 4); if (q[0x7A] != 1 || kind != 1) continue;
@@ -2506,122 +2509,53 @@ static void mandy_step(void) {
     walk_step(8);
 }
 static void walk_end(void) { g_call = on_mandy = 0; for (int i = 0; i < 400 && g_nwalk; i++) { walk_step(200); if (g_nwalk) usleep(5000); } }
-/* Kiyafetsiz (no clothing): what a character wears is a list of parts {part, library} in component 7 (+0x160 how many,
- * +0x168 blocks; each block is 0x80 bytes: 8 bytes then 3 slots of 40 bytes; slot = {item ptr, 0, 3 more ptrs}; item is
- * 0x18 bytes: part, library, library, place, set name, flags). The game copies BASE (0x8B4B1299, face/hair/body, no
- * clothes) and adds the clothes somewhere in the list (observed at the front and at the end). The clothes are the worn
- * parts that are not in BASE; hiding them compacts the remaining slots to the front and lowers the count. The original
- * slots and the count are kept and put back on off, quit and swap. A list that does not look like the same character's
- * base list with a few clothes (e.g. a half Mandy / half Lucia list) is left alone. */
-#define K_WORN 7u
-#define NAKED_SETS (4u + 0x80u * 192u)
-#define NAKED_SLOT 40u
-#define NAKED_BLKS ((NAKED_MAX + 2) / 3)
-static int on_naked;
-static uint8_t g_nsets[NAKED_SETS];
-static uint8_t g_nblk[NAKED_BLKS][0x80];
-static uint32_t g_nb[NAKED_MAX][2], g_nw[NAKED_MAX][2], g_nwp[NAKED_MAX];
-static struct { uint64_t ped, comp; uint32_t id, n0, k; int ok; uint8_t old[NAKED_MAX * NAKED_SLOT]; } g_nk;
-static int naked(int want);
-static void naked_step(void);
-static int naked_sets(void) {
-    uint32_t n; if (rd(g_base + VA_SETS, g_nsets, sizeof g_nsets)) return -1;
-    memcpy(&n, g_nsets, 4); return n == 192 ? 0 : -1;
-}
-static int naked_base(uint32_t (*b)[2], uint32_t *nb) { /* the base list without clothes */
-    for (unsigned i = 0; i < 192; i++) {
-        const uint8_t *q = g_nsets + 4 + 0x80 * i; uint32_t h, c[2]; uint64_t l;
-        memcpy(&h, q + 0x10, 4); if (h != BASE || q[0x7A] != 1) continue;
-        memcpy(c, q + 0x48, 8); memcpy(&l, q + 0x50, 8);
-        if (c[1] < NAKED_MIN || c[1] > NAKED_MAX || !heap(l, 8ull * c[1]) || rd(l, b, 8ull * c[1])) return -1;
-        *nb = c[1]; return 0;
+/* Kiyafetsiz (no clothing): the way Malice does it (noclothing.c, VI-Patch "No clothing" v1.1 by ZiZc3). kisi.c (KI_NAKED) runs the
+ * game's own appearance request on the chosen ped: what is on is saved in a request slot tagged 0x80|ped index (FILL mode 2), a
+ * body-only request (FILL mode 0) is made and the game applies it; off applies the saved one again (Mandy's own outfit, if that is her
+ * model). Jason and Lucia each keep their own parked request, so they are undressed and dressed one by one. The ped's worn list is not
+ * written here any more. The request runs in the game while this waits for it, like the garment editor does. */
+static int naked_cur(void) { return g_p.ped && is_lucia(&g_p) ? 1 : 0; } /* the character being played now */
+static uint64_t naked_find(uint32_t key) { /* the main character whose inventory root has this key; 0 not in the world */
+    static uint16_t t[PEDS * KINDS]; uint64_t tab, comps, pool, obj, h[2], c, inv, q[2]; uint32_t w, st;
+    if (rd(g_base + A_TABLE, &tab, 8) || rd(tab, t, sizeof t) || rd(g_base + A_COMPS, &comps, 8) || rd(comps + 16ull * K_INV, h, 16)) return 0;
+    if (rd(g_base + A_POOL, &pool, 8) || rd(pool, &obj, 8)) return 0;
+    st = (uint32_t)h[1]; if (st < 0x20 || st > 0x20000) return 0;
+    for (unsigned i = 0; i < PEDS; i++) {
+        uint16_t x = t[i * KINDS + K_INV]; if (x == 0xFFFF) continue;
+        c = h[0] + (uint64_t)x * st; uint64_t ped = obj + (uint64_t)i * PED_SIZE;
+        if (ped == g_p.ped || !heap(c, 0x20) || rd(c, q, 16) || q[0] != g_base + VT_INVC || (q[1] & ~15ull) != ped) continue;
+        if (rd(c + 0x18, &inv, 8) || !heap(inv, 0x450) || rd(inv + 0xC, &w, 4) || w != key) continue;
+        return ped;
     }
-    return -1;
-}
-static int naked_comp_ok(uint64_t c, uint64_t ped) {
-    uint64_t h[2]; return c && heap(c, 0x200) && !rd(c, h, 16) && h[0] == g_base + VT_WORN && (h[1] & ~15ull) == ped;
-}
-static int naked_pt_write(uint64_t a, const void *v, size_t n) { /* for a component that is not the current player's any more */
-    uint8_t back[8], line[64];
-    if (n > sizeof back || !heap(a & ~63ull, 64)) { g_rc = 100; g_fail++; return -1; }
-    for (int i = 0; i < 4; i++) {
-        if (rd(a & ~63ull, line, 64)) { g_rc = 101; break; }
-        if ((g_rc = ptwalk_write_checked((uint32_t)g_pid, a, v, n, line)) != 9) break;
-    }
-    if (g_rc) { g_fail++; return -1; }
-    g_writes++; return rd(a, back, n) || memcmp(back, v, n) ? 1 : 0;
-}
-static int naked_wr(uint64_t a, const void *v, size_t n, uint64_t ped) {
-    return same_player() && ped == g_p.ped ? wr(a, v, n) : naked_pt_write(a, v, n);
-}
-static int naked_slot_write(const uint64_t *blks, uint32_t slot, const uint8_t *src, uint64_t ped) {
-    uint64_t dst = blks[slot / 3] + 8 + NAKED_SLOT * (slot % 3);
-    for (unsigned t = 0; t < NAKED_SLOT; t += 8) if (naked_wr(dst + t, src + t, 8, ped) < 0) return -1;
     return 0;
 }
-static int naked_apply(void) {
-    uint64_t c, blks[NAKED_BLKS]; uint32_t n, nb, k, sname = 0; uint8_t keep[NAKED_MAX];
-    if (player() || !(c = component(g_p.ped, g_p.id, K_WORN, VT_WORN, 0x200)) || rd(c + 0x160, &n, 4) || n < 1 || n > NAKED_MAX) return -1;
-    if (naked_sets() || naked_base(g_nb, &nb) || rd(c + 0x168, blks, 8u * ((n + 2) / 3))) return -1;
-    for (uint32_t bi = 0; bi < (n + 2) / 3; bi++) if (!heap(blks[bi], 0x80) || rd(blks[bi], g_nblk[bi], 0x80)) return -1;
-    for (uint32_t i = 0; i < n; i++) {
-        uint64_t it; uint8_t e[0x18]; uint32_t q[6]; memcpy(&it, g_nblk[i / 3] + 8 + NAKED_SLOT * (i % 3), 8);
-        if (!heap(it, 0x18) || rd(it, e, sizeof e)) return -1;
-        memcpy(q, e, sizeof q); g_nw[i][0] = q[0]; g_nw[i][1] = q[1]; g_nwp[i] = q[3];
-        if (!i) sname = q[4]; else if (q[4] != sname) return -1;
+static uint64_t naked_ped(int who) { /* 0 Jason, 1 Lucia: his ped pointer, 0 when he is not there */
+    if (g_p.ped && is_lucia(&g_p) == who) return g_p.ped;
+    other();
+    if (same_other() && is_lucia(&g_q) == who) return g_q.ped;
+    return naked_find(who ? ID_LUCIA : ID_JASON); /* the hero flags the trainer looks for are not set in every game state */
+}
+static int naked_who(int who, int want) { /* 0 Jason, 1 Lucia; 1 takes the clothes off, 0 puts them back: 0 done, -1 not */
+    unsigned t0; uint64_t ped;
+    if (who < 0 || who > 1) return -1;
+    if (!want) { if (!on_naked[who]) return 0; }
+    else {
+        if (player() || on_mandy == 2 || g_mandy == 2) return -1; /* not with Valentina */
+        if (on_naked[who]) return 0;
     }
-    if (!sname || naked_plan(n, (const uint32_t (*)[2])g_nw, g_nwp, (const uint32_t (*)[2])g_nb, nb, keep, &k)) return -1;
-    memset(&g_nk, 0, sizeof g_nk);
-    g_nk.ped = g_p.ped; g_nk.id = g_p.id; g_nk.comp = c; g_nk.n0 = n; g_nk.k = k;
-    if (k == n) { g_nk.ok = 0; return 0; } /* already no clothes: nothing written */
-    for (uint32_t j = 0; j < k; j++) memcpy(g_nk.old + j * NAKED_SLOT, g_nblk[j / 3] + 8 + NAKED_SLOT * (j % 3), NAKED_SLOT);
-    uint32_t j = 0;
-    for (uint32_t i = 0; i < n && j < k; i++) {
-        if (!keep[i]) continue;
-        if (i != j && naked_slot_write(blks, j, g_nblk[i / 3] + 8 + NAKED_SLOT * (i % 3), g_p.ped)) goto undo;
-        j++;
-    }
-    if (wr(c + 0x160, &k, 4) < 0) goto undo;
-    g_nk.ok = 1; return 0;
-undo:
-    for (uint32_t q = 0; q < k; q++) naked_slot_write(blks, q, g_nk.old + q * NAKED_SLOT, g_p.ped);
-    memset(&g_nk, 0, sizeof g_nk);
-    return -1;
+    if (player()) return -1;
+    ped = naked_ped(who); if (!ped) return -1;
+    if (g_ki.st) return -1; /* one request in the game at a time */
+    g_ki.target = ped;
+    if (ki_ask((uint64_t)(want ? 1 : 0), KI_NAKED)) return -1;
+    t0 = now_ms();
+    while (g_ki.st && now_ms() - t0 < 12000) { sp_step(); usleep(20000); }
+    if (g_ki.st) { ki_fail(); return -1; }
+    if (g_ki.res != KI_DONE) return -1;
+    on_naked[who] = want; return 0;
 }
-static int naked_restore(void) {
-    int r = 0; uint32_t v;
-    if (!g_nk.ok) { memset(&g_nk, 0, sizeof g_nk); return 0; }
-    if (naked_comp_ok(g_nk.comp, g_nk.ped) && !rd(g_nk.comp + 0x160, &v, 4) && v == g_nk.k) {
-        uint64_t blks[NAKED_BLKS]; uint32_t nb = (g_nk.k + 2) / 3;
-        if (rd(g_nk.comp + 0x168, blks, 8u * nb)) r = -1;
-        for (uint32_t bi = 0; bi < nb && !r; bi++) if (!heap(blks[bi], 0x80) || rd(blks[bi], g_nblk[bi], 0x80)) r = -1;
-        for (uint32_t q = 0; q < g_nk.k && !r; q++) {
-            const uint8_t *cur = g_nblk[q / 3] + 8 + NAKED_SLOT * (q % 3);
-            if (memcmp(cur, g_nk.old + q * NAKED_SLOT, NAKED_SLOT) && naked_slot_write(blks, q, g_nk.old + q * NAKED_SLOT, g_nk.ped)) r = -1;
-        }
-        if (!r && naked_wr(g_nk.comp + 0x160, &g_nk.n0, 4, g_nk.ped) < 0) r = -1;
-    }
-    memset(&g_nk, 0, sizeof g_nk);
-    return r;
-}
-static int naked(int want) { /* 1 on, 0 off */
-    if (!want) { int r = naked_restore(); on_naked = 0; return r; }
-    if (player() || on_mandy == 2 || g_mandy == 2) return -1; /* not with Valentina */
-    if (on_naked) return 0;
-    if (naked_apply()) return -1;
-    on_naked = 1; return 0;
-}
-static void naked_step(void) {
-    static unsigned last; unsigned t = now_ms(); uint64_t c; uint32_t n;
-    if (!on_naked) return;
-    if (last && t - last < 1000) return;
-    last = t ? t : 1;
-    if (player()) return;
-    if (g_nk.ped && (g_nk.ped != g_p.ped || g_nk.id != g_p.id)) naked_restore(); /* the other main character is played now */
-    if (!(c = component(g_p.ped, g_p.id, K_WORN, VT_WORN, 0x200)) || rd(c + 0x160, &n, 4)) return;
-    if (g_nk.ok && g_nk.comp == c && n == g_nk.k) return; /* still cut */
-    naked_restore(); naked_apply(); /* clothes changed, or nothing was cut yet */
-}
+static int naked(int want) { return naked_who(naked_cur(), want); } /* the character being played now */
+static int naked_off(void) { int r = 0; for (int w = 0; w < 2; w++) if (on_naked[w] && naked_who(w, 0) < 0) r = -1; return r; }
 static int police(void) {
     if (!pol_clear()) return 0;
     g_polask = 1; g_polask_t = now_ms(); g_rm.why = 0; /* the old way at once, the game's own as soon as the piece is there */
@@ -2721,7 +2655,7 @@ static int crashed(void) { int c; uint32_t n = errors(g_pr.hist, &c); if (c || n
 static void forget(uint32_t why) { /* 1 the game crashed, 2 the console went down. Called while no game has anything of ours */
     int had = g_pr.armed || g_pend || sw_mask() || (g_pr.keep && g_pr.mask); g_pr.armed = g_pr.mask = 0; g_pend = 0; g_pt[0] = g_pt[1] = g_relw = g_pr.prof = 0;
     for (int i = 0; i < NSW; i++) *SW[i].v = 0;
-    on_law = on_carry = on_naked = 0; if (had) { g_pr.crash = why; say(why == 1 ? "GTA VI çöktü. Trainer'daki hileler sıfırlandı." : "Konsol çökmüş olabilir. Trainer'daki hileler sıfırlandı."); }
+    on_law = on_carry = 0; on_naked[0] = on_naked[1] = 0; if (had) { g_pr.crash = why; say(why == 1 ? "GTA VI çöktü. Trainer'daki hileler sıfırlandı." : "Konsol çökmüş olabilir. Trainer'daki hileler sıfırlandı."); }
     pref_save();
 }
 static void armed(int i) { g_pr.last = i; g_pr.armed = 1; g_armt = now_ms(); g_pr.boot = boot_time(); }
@@ -2807,7 +2741,7 @@ static void tick(void) { unsigned s0 = now_ms();
     if (on_vig || on_pic || g_fxon) { static unsigned last; unsigned t = now_ms(); if (t - last >= 1000) { last = t; fx_set(fx_want(on_pic)); } } SLOW(28); /* only does something after the game was started again */
     if (on_money) money(); SLOW(29);
     mandy_step(); SLOW(30);
-    naked_step(); SLOW(31);
+    SLOW(31);
     scan_step(); ward_tick(); SLOW(32);
     if (g_watch > 0) police_again(); SLOW(33);
     if (g_fill && !player()) { int64_t n; if (!wallet(&n)) cash(WAL_MAX); } SLOW(34);
@@ -2820,7 +2754,7 @@ static int selftest(void) {
 static void reply(int fd, const char *type, const char *b, size_t n) {
     char h[256]; int l = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", type, n);
     if (send(fd, h, (size_t)l, 0) != l) return;
-    while (n) { ssize_t k = send(fd, b, n, 0); if (k <= 0) return; b += k; n -= (size_t)k; }
+    unsigned from = now_ms(); while (n && now_ms() - from < 10000) { ssize_t k = send(fd, b, n, 0); if (k <= 0) return; b += k; n -= (size_t)k; }
 }
 #include "outfits.h"
 static uint32_t kom_place(int w, const uint32_t part[2]) { /* where on the body a part that is on now sits; 0 when it cannot be read */
@@ -2894,7 +2828,8 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "police ", 7)) res = police();
     else if (!strncmp(c, "mandy/1 ", 8)) { res = mandy(1); if (!res) on_mandy = 1; else if (on_mandy == 1) on_mandy = 0; }
     else if (!strncmp(c, "mandy/0 ", 8) || !strncmp(c, "valentina/0 ", 12)) { on_mandy = 0; res = mandy(0); }
-    else if (!strncmp(c, "valentina/1 ", 12)) { res = on_naked && naked(0) < 0 ? -1 : mandy(2); if (!res) on_mandy = 2; else if (on_mandy == 2) on_mandy = 0; }
+    else if (!strncmp(c, "valentina/1 ", 12)) { res = on_naked[1] && naked_who(1, 0) < 0 ? -1 : mandy(2); if (!res) on_mandy = 2; else if (on_mandy == 2) on_mandy = 0; }
+    else if (!strncmp(c, "naked/", 6) && (c[6] == '0' || c[6] == '1') && c[7] == '/' && (c[8] == '0' || c[8] == '1') && c[9] == ' ') res = naked_who(c[6] - '0', c[8] - '0');
     else if (!strncmp(c, "naked/1 ", 8)) res = naked(1);
     else if (!strncmp(c, "naked/0 ", 8)) res = naked(0);
     else if (!strncmp(c, "robe/", 5) && c[5] >= '0' && c[5] <= '7' && c[6] == ' ') res = robe(c[5] - '0');
@@ -2954,17 +2889,27 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "time/", 5) && c[5] >= '0' && c[5] <= '2' && c[6] >= '0' && c[6] <= '9' && c[7] == ' ') res = set_hour((c[5] - '0') * 10 + c[6] - '0');
     else if (!strncmp(c, "heal ", 5)) res = heal();
     else if (!strncmp(c, "selftest ", 9)) res = selftest();
-    else if (!strncmp(c, "swap ", 5)) { guard(0); ammo(0); carry(0); call_end(); on_power = 0; power_off(); g_want = 0; if (g_lst >= 0 && !lists(g_lst, 0)) g_lst = -1; clip_off(); walk_end(); look_off(); robe(0); if (on_naked) naked(0); on_nitro = on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_relfix = on_fuel = on_track = on_unlock = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; } /* a new version takes over: leave everything as it is */
-    else if (!strncmp(c, "quit ", 5)) { call_end(); on_power = 0; power_off(); g_want = 0; if (g_lst >= 0 && !lists(g_lst, 0)) g_lst = -1; clip_off(); walk_end(); look_off(); robe(0); if (on_naked) naked(0); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_nitro = on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_relfix = on_fuel = on_track = on_unlock = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; }
+    else if (!strncmp(c, "swap ", 5)) { guard(0); ammo(0); carry(0); call_end(); on_power = 0; power_off(); g_want = 0; if (g_lst >= 0 && !lists(g_lst, 0)) g_lst = -1; clip_off(); walk_end(); look_off(); robe(0); naked_off(); on_nitro = on_flip = on_ammo = on_carry = on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_relfix = on_fuel = on_track = on_unlock = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; } /* a new version takes over: leave everything as it is */
+    else if (!strncmp(c, "quit ", 5)) { call_end(); on_power = 0; power_off(); g_want = 0; if (g_lst >= 0 && !lists(g_lst, 0)) g_lst = -1; clip_off(); walk_end(); look_off(); robe(0); naked_off(); if (on_freeze) freeze(0); if (on_god) { god(0); tank(0); } if (on_stamina) stamina(0); if (on_focus) focus(0); guard(0); ammo(0); carry(0); on_nitro = on_flip = on_ammo = on_carry = 0; on_god = on_health = on_stamina = on_wanted = on_focus = on_car = on_profile = on_relfix = on_fuel = on_track = on_unlock = on_freeze = on_money = 0; if (on_season) season(0); on_season = 0; pic_end(); quit = 1; }
     else if (!strncmp(c, "keep/", 5) && (c[5] == '0' || c[5] == '1') && c[6] == ' ') keep(c[5] == '1');
     else return -1;
     *pres = res; *pquit = quit; return 0;
 }
+static const char *head(const char *q, const char *name) { /* the value of a header, looked for in the headers alone: what comes after them can be written by any web page */
+    const char *end = strstr(q, "\r\n\r\n"), *p = q; size_t n = strlen(name); if (!end) return 0;
+    while ((p = strstr(p, "\r\n")) && p < end) { p += 2; if (!strncasecmp(p, name, n) && p[n] == ':') { p += n + 1; while (*p == ' ') p++; return p; } }
+    return 0;
+}
+static int ours(const char *q) { /* a request that changes something: with our header, which a page of another site cannot send, and to an address, not to a name that a site could point here */
+    const char *t = head(q, "X-Trainer"), *h = head(q, "Host"); if (!t || strncmp(t, "1\r\n", 3)) return 0;
+    if (!h || !strncmp(h, "localhost\r", 10) || !strncmp(h, "localhost:", 10)) return 1;
+    size_t n = strspn(h, "0123456789."); return n >= 7 && (h[n] == '\r' || (h[n] == ':' && h[n + 1 + strspn(h + n + 1, "0123456789")] == '\r'));
+}
 static int list_in(int fd, const char *q, size_t n, const char *file) { /* POST /api/places, /api/people: a list, kept on the console; 0 kept */
-    char tmp[80]; const char *b = strstr(q, "\r\n\r\n"), *z = strstr(q, "Content-Length: "); size_t want, have; int d, bad; static char l[400000];
-    if (!b || !z || z > b || !strstr(q, "X-Trainer: 1\r\n") || (want = strtoul(z + 16, NULL, 10)) < 2 || want >= sizeof l) return -1;
+    char tmp[80]; const char *b = strstr(q, "\r\n\r\n"), *z = head(q, "Content-Length"); unsigned from = now_ms(); size_t want, have; int d, bad; static char l[400000];
+    if (!b || !z || !ours(q) || (want = strtoul(z, NULL, 10)) < 2 || want >= sizeof l) return -1;
     b += 4; have = n - (size_t)(b - q); if (have > want) return -1; memcpy(l, b, have);
-    while (have < want) { ssize_t k = recv(fd, l + have, want - have, 0); if (k <= 0) return -1; have += (size_t)k; }
+    while (have < want) { ssize_t k = now_ms() - from > 5000 ? -1 : recv(fd, l + have, want - have, 0); if (k <= 0) return -1; have += (size_t)k; }
     if (l[0] != '[' || l[want - 1] != ']' || snprintf(tmp, sizeof tmp, "%s.yeni", file) >= (int)sizeof tmp || (d = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return -1;
     bad = write(d, l, want) != (ssize_t)want; bad |= close(d); if (bad || rename(tmp, file)) { unlink(tmp); return -1; } return 0;
 }
@@ -2972,7 +2917,7 @@ static char g_req[24];
 static int serve(int fd) {
     char q[2048], out[4096], lg[700]; size_t n = 0; int quit = 0, res = 0;
     struct timeval tv = {1, 0}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    while (n < sizeof q - 1) { ssize_t k = recv(fd, q + n, sizeof q - 1 - n, 0); if (k <= 0) break; n += (size_t)k; q[n] = 0; if (strstr(q, "\r\n\r\n")) break; }
+    unsigned from = now_ms(); while (n < sizeof q - 1 && now_ms() - from < 2000) { ssize_t k = recv(fd, q + n, sizeof q - 1 - n, 0); if (k <= 0) break; n += (size_t)k; q[n] = 0; if (strstr(q, "\r\n\r\n")) break; }
     q[n] = 0; snprintf(g_req, sizeof g_req, "%.20s", q);
     if (!strncmp(q, "GET /api/slow ", 14)) { int m = snprintf(out, sizeof out, "now %u maps %u %u %u other %u %u %u\n", now_ms(), g_cost[0][0], g_cost[0][1], g_cost[0][2], g_cost[1][0], g_cost[1][1], g_cost[1][2]); for (unsigned i = g_nslow > 16 ? g_nslow - 16 : 0; i < g_nslow; i++) { char *c = g_slow[i % 16].q; for (; *c; c++) if (*c < 32) *c = 32; m += snprintf(out + m, sizeof out - (size_t)m, "%u %u ms %d %s\n", g_slow[i % 16].at, g_slow[i % 16].ms, g_slow[i % 16].what, g_slow[i % 16].q); } reply(fd, "text/plain", out, (size_t)m); return 0; }
     if (!strncmp(q, "GET / ", 6)) { reply(fd, "text/html; charset=utf-8", PAGE, sizeof PAGE - 1); return 0; }
@@ -2989,7 +2934,7 @@ static int serve(int fd) {
     if (!strncmp(q, "GET /api/models ", 16)) { static char l[24000]; reply(fd, "application/json; charset=utf-8", l, (size_t)models_json(l, sizeof l)); return 0; }
     if (!strncmp(q, "GET /api/copies ", 16)) { int m = 0; for (int i = 0; i < g_ncp && m < 3300; i++) m += snprintf(out + m, sizeof out - (size_t)m, "%d %x+%x+%x %d %llx\n", i, g_cp[i].k, g_cp[i].a, g_cp[i].b, g_cp[i].loc, (unsigned long long)g_cp[i].at); reply(fd, "text/plain", out, (size_t)m); return 0; }
     if (!strncmp(q, "POST /api/", 10)) {
-        if (!strstr(q, "\r\nX-Trainer: 1\r\n") && !strstr(q, "\r\nx-trainer: 1\r\n")) return 0;
+        if (!ours(q)) return 0;
         int r = cmd(fd, q + 10, &res, &quit); if (r) return 0; remember_cmd(q + 10, quit);
     } else if (strncmp(q, "GET /api/state ", 15)) return 0;
     player(); Attr h, h2, t; other(); uint32_t w[2] = {0, 0};
@@ -3010,7 +2955,7 @@ static int serve(int fd) {
     uint64_t nc; float nit; int nb; nitro_at(&nc, &nit, &nb);
     bank_see();
     int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"pt\":[%d,%d],\"rel\":[%d,%d,%d,%d,%d],\"relfix\":%d,\"relw\":%d,\"fuel\":%d,\"tank\":%.3f,\"fills\":%u,\"track\":%d,\"trk\":%d,\"trkoff\":%d,\"unlock\":%d,\"locked\":%d,\"opened\":%u,\"call\":[%d,%d,%u,%d,%u,%d],\"made\":[%d,%d],\"guns\":[%d,%d,%u],\"power\":[%d,%d],\"radio\":%d,\"next\":%d,\"want\":%d,\"wtry\":%d,\"wres\":%d,\"station\":%d,\"lst\":%d,\"nitfit\":%d,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"bank\":[%lld,%lld],\"chg\":[%d,%d,%d,%d],\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"goal\":%d,\"alone\":%d,\"ride\":[%d,%d],\"wear\":[%d,%d],\"who\":[%d,%d,%d,\"%016llx\"],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"robe\":%d,\"out\":[%d,%d,%d,%d],\"door\":[%d,%d],\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"room\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"valentina\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"dent\":%.4f,\"keep\":%u,\"pend\":%d,\"crash\":%u,\"last\":\"%s\",\"armed\":%u,\"hist\":%u,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, g_pt[0], g_pt[1], rel.points, rel.grade, rel.low, rel.high, rel.lock, on_relfix, g_relw, on_fuel, (double)g_tank, g_fills, on_track, g_trk, g_trkoff, on_unlock, g_lockn, g_opened, g_ca.phase, g_ca.res, g_ca.want, g_ca.seen, g_ca.n, (int)g_ca.d, g_mk.why, pol_live() | care_live() << 1 | god_live() << 2, g_wp.guns, g_wp.done, g_wp.n, on_power, g_pwok, g_radio, g_nextn > 0, (int)g_want, g_wtry, g_wres, station(), g_lst, nitro_fit(0), on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), (long long)g_bank, (long long)g_bankmax, g_chg.on, g_chg.last, g_chg.why, g_drv.pid == g_pid && g_drv.car != 0, on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, goal_there(), on_alone, g_ri.st, g_ri.res, g_ki.mode == KI_WEAR ? g_ki.st : 0, g_giy.res, g_ki.mode == KI_WEAR ? 0 : g_ki.st, g_ki.res, g_ki.pid == g_pid && (g_ki.lead[0] || g_ki.lead[1]), (unsigned long long)g_ki.now, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, on_naked ? 7 : g_robe, g_out, g_ofree[0], g_ofree[1], g_out < 0 && g_wardat ? 4 : g_oerr, g_out < 0 ? -2 : g_door[0], g_out < 0 ? -2 : g_door[1], g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_room, g_head, g_ready, g_nwalk, g_mandy == 1, g_mandy == 2, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, g_pt[0], g_pt[1], rel.points, rel.grade, rel.low, rel.high, rel.lock, on_relfix, g_relw, on_fuel, (double)g_tank, g_fills, on_track, g_trk, g_trkoff, on_unlock, g_lockn, g_opened, g_ca.phase, g_ca.res, g_ca.want, g_ca.seen, g_ca.n, (int)g_ca.d, g_mk.why, pol_live() | care_live() << 1 | god_live() << 2, g_wp.guns, g_wp.done, g_wp.n, on_power, g_pwok, g_radio, g_nextn > 0, (int)g_want, g_wtry, g_wres, station(), g_lst, nitro_fit(0), on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), (long long)g_bank, (long long)g_bankmax, g_chg.on, g_chg.last, g_chg.why, g_drv.pid == g_pid && g_drv.car != 0, on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, goal_there(), on_alone, g_ri.st, g_ri.res, g_ki.mode == KI_WEAR ? g_ki.st : 0, g_giy.res, g_ki.mode == KI_WEAR ? 0 : g_ki.st, g_ki.res, g_ki.pid == g_pid && (g_ki.lead[0] || g_ki.lead[1]), (unsigned long long)g_ki.now, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, on_naked[naked_cur()] ? 7 : g_robe, g_out, g_ofree[0], g_ofree[1], g_out < 0 && g_wardat ? 4 : g_oerr, g_out < 0 ? -2 : g_door[0], g_out < 0 ? -2 : g_door[1], g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_room, g_head, g_ready, g_nwalk, g_mandy == 1, g_mandy == 2, on_naked[0] | on_naked[1] << 1, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
     if (l > (int)sizeof out - 1) l = (int)sizeof out - 1;
     reply(fd, "application/json", out, (size_t)l);
     return quit;
@@ -3064,7 +3009,7 @@ int main(void) {
         if (now - seen >= 1000) { seen = now; if (newer()) { cmd(-1, "swap ", &res, &quit); break; } }
         if (now - tried >= 5000) { tried = now; if (page_dead()) { if (s >= 0) close(s); s = page_open(); } }
         struct pollfd p = {s, POLLIN, 0};
-        if (poll(&p, 1, g_ca.phase == 1 ? 0 : g_ca.phase == 2 || g_clip.on || g_br.car || g_sw.t0 ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || g_rm.st || g_polask || g_te.st || g_wp.guns || g_ri.st || g_ki.st || g_fixask || on_money || on_mandy || on_naked || on_nitro || on_fuel || on_relfix || on_track || on_unlock || on_power || power_held() || g_nextn || g_want || g_ca.phase || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
+        if (poll(&p, 1, g_ca.phase == 1 ? 0 : g_ca.phase == 2 || g_clip.on || g_br.car || g_sw.t0 ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || g_rm.st || g_polask || g_te.st || g_wp.guns || g_ri.st || g_ki.st || g_fixask || on_money || on_mandy || on_nitro || on_fuel || on_relfix || on_track || on_unlock || on_power || power_held() || g_nextn || g_want || g_ca.phase || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
             struct sockaddr_in c; socklen_t cl = sizeof c; int fd = accept(s, (struct sockaddr *)&c, &cl);
             if (fd >= 0) { if (allowed(fd, c.sin_addr.s_addr)) { unsigned s0 = now_ms(); quit = serve(fd); slow(100, s0, g_req); } close(fd); }
         }

@@ -2,6 +2,7 @@
  * that person and is told that the player is this one now. The real Jason or Lucia stays where he stood, nothing hurts him meanwhile,
  * and he is the one that is gone back to. Loaded as araba.c is, in its place, and only while araba.c is out. */
 #include "kisi.h"
+#define BIG __attribute__((noinline))
 _Static_assert(sizeof(Kisi) <= AR_BOX && sizeof(Ctx) == 0x48, "sizes");
 #ifndef TEST
 __asm__(".section .head,\"awx\"\n.globl kisi_in\nkisi_in:\n push %rdi\n push %rsi\n sub $8, %rsp\n lea kisi_mail(%rip), %rdi\n call kisi_step\n"
@@ -119,12 +120,165 @@ static void put_on(Kisi *m, uint64_t ped, const uint64_t *p, uint32_t now) {
     }
     ((void (*)(uint64_t))(g + KI_LOOKEND))(copy_at(m)); m->state = drop(m, r);
 }
+/* Kiyafetsiz (no clothing): Malice's noclothing.c, the same calls in the same order (VI-Patch "No clothing" v1.1 by ZiZc3). The
+ * game builds an appearance request from what the ped wears (mode 2) and parks it in a request slot tagged 0x80|ped index at
+ * +0x60; a body-only request (mode 0) is made and applied; off claims the parked one and applies it again. Mandy's model gets
+ * her own outfit 0x8241E9C0 back instead, and her strip also sets the body item and the nine clothing slots to "base". */
+_Static_assert(sizeof(NcClosure) == 32 && sizeof(NcAssetSlots) == 0x40, "sizes");
+static const uint32_t NC_SLOT9[9] = {0x4F8B73EBu, 0xEC487E52u, 0x7733F39Eu, 0x8EE41E40u, 0x0A2D00A2u, 0x72C83830u, 0xF2399373u, 0x4EDE6DA6u, 0x5821A41Au};
+static BIG void nc_lock(uint64_t g) { ((void (*)(uint64_t))(g + AR_LOCK))(g + NC_APPEARANCE_LOCK); }
+static BIG void nc_unlock(uint64_t g) { ((void (*)(uint64_t))(g + AR_UNLOCK))(g + NC_APPEARANCE_LOCK); }
+static BIG void nc_script_lock(uint64_t g) { ((void (*)(uint64_t))(g + AR_LOCK))(g + AR_LOCKED); }
+static BIG void nc_script_unlock(uint64_t g) { ((void (*)(uint64_t))(g + AR_UNLOCK))(g + AR_LOCKED); }
+static BIG int nc_set_item(uint64_t g, uint32_t item, uint32_t variant, uint32_t request) {
+    uint32_t pair[2]; pair[0] = item; pair[1] = variant;
+    return ((int (*)(uint32_t *, uint32_t, int, int))(g + NC_SET_ITEM))(pair, request, 0, 0) != 0;
+}
+static BIG uint32_t nc_alloc(uint64_t g, uint8_t *shared) {
+    uint32_t handle = 0xFFFFu;
+    ((void (*)(uint32_t *, uint8_t *, int))(g + NC_ALLOC))(&handle, shared, 2);
+    return handle;
+}
+static BIG void nc_free(uint64_t g, uint32_t handle) { ((void (*)(uint32_t))(g + NC_FREE))(handle); }
+static BIG void nc_mandy_stream(uint64_t g) {
+    NcAssetSlots slots; zero(&slots, sizeof slots);
+    if (!((uint64_t (*)(uint64_t, uint32_t *, uint32_t))(g + NC_ASSET_LOOKUP))(NC_MANDY_ID, &slots.streaming_id, 0)) return;
+    nc_script_lock(g);
+    ((void (*)(uint64_t *, uint32_t *, uint64_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint64_t *))(g + NC_ASSET_REQUEST))(
+        &slots.slot_a, &slots.streaming_id, &slots.slot_b, NC_MANDY_STREAM, 6, 1, 1, &slots.result);
+    nc_script_unlock(g);
+}
+static BIG int nc_mandy_ready(uint64_t g) { /* 1 when cs_mandy's 0x8241E9C0 outfit is streamed and available */
+    nc_mandy_stream(g);
+    nc_lock(g);
+    uint64_t table = u64(g + NC_MANDY_OUTFIT);
+    uint8_t *entry = table ? ((uint8_t *(*)(uint64_t, uint32_t))(g + NC_HASH_LOOKUP))(table, NC_MANDY_OUTFIT_HASH) : 0;
+    int ready = entry && u32((uint64_t)entry + 0x3C) != 0;
+    nc_unlock(g);
+    return ready;
+}
+static BIG int nc_slot_claim(uint64_t g, uint32_t handle) { /* claim a slot and mark it ready; fails on a stale or busy request */
+    uint32_t index = (uint16_t)handle;
+    int claimed = 0;
+    nc_lock(g);
+    if (index < u32(g + NC_COUNT)) {
+        uint8_t *slot = (uint8_t *)(g + NC_SLOTS + (uint64_t)index * 0x80);
+        if (*(uint16_t *)(slot + 0x78) == (uint16_t)(handle >> 16) && !slot[0x7C]) {
+            int busy = u32((uint64_t)slot) &&
+                ((int (*)(uint64_t, uint32_t))(g + NC_REQUEST_BUSY))(u64((uint64_t)slot), u32((uint64_t)slot + 8));
+            if (!busy) { slot[0x7B] = 1; claimed = 1; }
+        }
+    }
+    nc_unlock(g);
+    return claimed;
+}
+static BIG void nc_apply(uint64_t g, uint32_t handle, uint32_t ped_handle) { /* the patch's callback template */
+    uint32_t block[3]; NcClosure on_load, on_done;
+    block[0] = ped_handle; block[1] = handle; block[2] = handle;
+    on_load.context = block; on_load.invoke = g + NC_CB_PED; on_load.copy = g + NC_CB_COPY8; on_load.destroy = g + NC_CB_NOOP;
+    on_done.context = &block[2]; on_done.invoke = g + NC_CB_COMMIT; on_done.copy = g + NC_CB_COPY4; on_done.destroy = g + NC_CB_NOOP;
+    ((int (*)(uint32_t, int, NcClosure, NcClosure))(g + NC_APPLY))(handle, 1, on_load, on_done);
+}
+static BIG void nc_strip(uint64_t g, uint32_t request) { /* body item plus the nine clothing slots at the "base" variant */
+    nc_set_item(g, NC_BODY_ITEM, 0, request);
+    for (unsigned i = 0; i < 9; ++i) nc_set_item(g, NC_SLOT9[i], NC_BASE_VARIANT, request);
+}
+static BIG int nc_mandy_outfit(uint64_t g, uint64_t ped, uint32_t ped_handle) { /* a body-only request carrying her own outfit */
+    uint8_t shared = 0;
+    uint32_t request = nc_alloc(g, &shared);
+    if ((uint16_t)request == 0xFFFFu) return 0;
+    if (!nc_slot_claim(g, request) || !((int (*)(uint64_t, uint32_t, int))(g + NC_FILL))(ped, request, 0) ||
+        !nc_set_item(g, NC_MANDY_OUTFIT_HASH, 0, request)) {
+        if (!shared) nc_free(g, request);
+        return 0;
+    }
+    nc_apply(g, request, ped_handle);
+    return 1;
+}
+static BIG int nc_ped_handle(uint64_t g, uint64_t ped, uint32_t *handle, uint32_t *tag) { /* pool index and its handle */
+    uint64_t pool = u64(g + NC_PED_POOL);
+    if (!pool) return 0;
+    uint32_t item_size = u32(pool + 8);
+    if (!item_size) return 0;
+    uint64_t index = (ped - u64(pool)) / item_size;
+    index &= 0x1FFFFu;
+    uint64_t refs = u64(pool + 0x20);
+    if (!refs) return 0;
+    *handle = (u32(refs + index * 4) & 0xFFFE0000u) | (uint32_t)index;
+    *tag = ((uint32_t)index & 0x7Fu) | 0x80u;
+    return 1;
+}
+static BIG uint32_t nc_slot_find(uint64_t g, uint8_t tag, uint8_t **found) { /* this ped's used, unapplied slot tagged 0x80|index */
+    uint32_t handle = 0xFFFFFFFFu;
+    nc_lock(g);
+    uint32_t count = u32(g + NC_COUNT);
+    for (uint32_t index = 0; index < count; ++index) {
+        uint8_t *slot = (uint8_t *)(g + NC_SLOTS + (uint64_t)index * 0x80);
+        if (slot[0x7A] == 1 && !slot[0x7D] && slot[0x60] == tag) { /* each character keeps its own backup */
+            handle = ((uint32_t)*(uint16_t *)(slot + 0x78) << 16) | index;
+            *found = slot;
+            break;
+        }
+    }
+    nc_unlock(g);
+    return handle;
+}
+static BIG void nc_drop(uint64_t g, uint32_t handle, uint8_t shared) { /* a parked backup that is given up: no longer found by the tag */
+    ((uint8_t *)(g + NC_SLOTS))[(uint64_t)(uint16_t)handle * 0x80 + 0x60] = 2;
+    if (!shared) nc_free(g, handle);
+}
+static BIG uint32_t nc_toggle(uint64_t g, uint64_t ped, int want) {
+    if (!ped) return KI_FAILED;
+    uint64_t vt = u64(ped);
+    if (!vt || !((int (*)(uint64_t, uint32_t))(u64(vt + 16)))(ped, NC_CPED_HASH)) return KI_FAILED;
+    uint32_t handle, tag;
+    if (!nc_ped_handle(g, ped, &handle, &tag)) return KI_FAILED;
+    uint64_t archetype = u64(ped + 0x20);
+    int mandy = archetype && u32(archetype + 0x21C) == NC_MANDY_MODEL;
+    if (mandy && !nc_mandy_ready(g)) return KI_FAILED;
+    uint8_t *slot = 0;
+    uint32_t found = nc_slot_find(g, (uint8_t)tag, &slot);
+    if (!want) { /* clothes back on */
+        if (found == 0xFFFFFFFFu) return KI_DONE;
+        slot[0x60] = 2;
+        if (mandy) { int changed = nc_mandy_outfit(g, ped, handle); nc_free(g, found); return changed ? KI_DONE : KI_FAILED; }
+        if (!nc_slot_claim(g, found)) return KI_FAILED;
+        nc_apply(g, found, handle);
+        return KI_DONE;
+    }
+    if (found != 0xFFFFFFFFu) return KI_DONE; /* already off: the saved request is waiting */
+    uint8_t backup_shared = 0, strip_shared = 0;
+    uint32_t backup = nc_alloc(g, &backup_shared);
+    if ((uint16_t)backup == 0xFFFFu) return KI_FAILED;
+    if (!nc_slot_claim(g, backup) || !((int (*)(uint64_t, uint32_t, int))(g + NC_FILL))(ped, backup, 2)) {
+        if (!backup_shared) nc_free(g, backup);
+        return KI_FAILED;
+    }
+    ((uint8_t *)(g + NC_SLOTS))[(uint64_t)(uint16_t)backup * 0x80 + 0x60] = (uint8_t)tag;
+    uint32_t stripped = nc_alloc(g, &strip_shared);
+    if ((uint16_t)stripped == 0xFFFFu || !nc_slot_claim(g, stripped) ||
+        !((int (*)(uint64_t, uint32_t, int))(g + NC_FILL))(ped, stripped, 0)) {
+        if ((uint16_t)stripped != 0xFFFFu && !strip_shared) nc_free(g, stripped);
+        nc_drop(g, backup, backup_shared);
+        return KI_FAILED;
+    }
+    if (mandy) nc_strip(g, stripped);
+    nc_apply(g, stripped, handle);
+    return KI_DONE;
+}
+static BIG uint32_t nc_naked(uint64_t g, uint64_t target, int want) { /* Malice's noclothing_toggle, under the scripts' lock as there */
+    nc_script_lock(g);
+    uint32_t r = nc_toggle(g, target ? target : u64(g + AR_PED), want);
+    nc_script_unlock(g);
+    return r;
+}
 __attribute__((visibility("hidden"), used)) void kisi_step(Kisi *m) {
     uint32_t now, n; uint64_t g = m->base, me, ped, p[2]; Look l; Blank none;
     if (!m->state || m->state >= KI_DONE || __atomic_exchange_n(&m->busy, 1, __ATOMIC_ACQUIRE)) return;
     now = u32(g + AR_CLOCK); if (now == m->last || !(me = u64(g + AR_PED))) goto out; /* once a frame */
     m->last = now; call(g + AR_WHO, 0, 0, 0, 0, p); if (!(ped = thing(g, p))) goto out;
     if (m->mode == KI_WEAR) { if (m->state == KI_ASKED) { m->t0 = now; m->state = clothes(m, ped, p); } else put_on(m, ped, p, now); goto out; }
+    if (m->mode == KI_NAKED) { if (m->state == KI_ASKED) { m->t0 = now; m->state = nc_naked(g, m->target, m->key ? 1 : 0); } goto out; }
     if (m->state == KI_ASKED) { m->t0 = now; m->state = ask(m, me, p); goto out; }
     if (m->state == KI_LOADS) {
         if (!(call(g + KI_LOADED, 2, m->key, 0, 0, 0) & 1)) { if (now - m->t0 > 10000) unload(m, KI_NOMODEL); else if (++m->tries % 30 == 0) call(g + AR_REQUEST, 2, m->key, 0, 0, 0); goto out; }
