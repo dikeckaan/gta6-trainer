@@ -1,4 +1,5 @@
-/* the 64-bit names of the cars the game itself parks, by the joaat of the same name: read from its own parking places on 01.003.001. Four wheels only. */
+/* the 64-bit names of the cars the game itself parks, by the joaat of the same name: read from its own parking places on 01.003.001. Four wheels only.
+ * Truffade Thrax and '64 Declasse Mamba GT are parked nowhere: theirs are from the models' own records (+0x60 the name, +0x68 the joaat; the other 146 agree with those). */
 static const struct { uint32_t h; uint64_t k; } KEYS[] = {
     {0x00E83C17u, 0xD15B07BA93B816BDull},
     {0x0443B4F4u, 0xB9B9435DF4F32CE5ull},
@@ -41,6 +42,7 @@ static const struct { uint32_t h; uint64_t k; } KEYS[] = {
     {0x3C4E2113u, 0xD71B36A1BD18A62Cull},
     {0x3D29CD2Bu, 0x9694FFEC76339500ull},
     {0x3DEE5EDAu, 0x2C2AED8CDC208C27ull},
+    {0x3E3D1F59u, 0x98616824B640027Aull},
     {0x3FC5D440u, 0x5003005B5D442414ull},
     {0x440851D8u, 0xF061C09618DF81F2ull},
     {0x44623884u, 0x7859CDC26928CE2Dull},
@@ -60,6 +62,7 @@ static const struct { uint32_t h; uint64_t k; } KEYS[] = {
     {0x5DBBF4BAu, 0xE335F1738A073FEBull},
     {0x615872F5u, 0xB0BE6E84D970FC62ull},
     {0x62D848C4u, 0xB74B3DC9EF39491Eull},
+    {0x63171D46u, 0x7BC49229355A3150ull},
     {0x6827CF72u, 0xBD6121AD56729DC4ull},
     {0x68A5D1EFu, 0x321B763D05866BADull},
     {0x6F946279u, 0x3A3B70BC9FAEDEE9ull},

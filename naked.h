@@ -13,13 +13,15 @@
 static int naked_plan(uint32_t n, const uint32_t (*w)[2], const uint32_t *wp, const uint32_t (*b)[2], uint32_t nb, uint8_t *keep, uint32_t *kn) {
     uint32_t i, j, k = 0, hid = 0;
     if (!n || n > NAKED_MAX || !nb || nb > NAKED_MAX || !w || !wp || !b || !keep || !kn) return -1;
+    uint32_t bk = 0; /* base parts that stay; the watch is kept too (8459F6C8, slot "watches") but is not one */
     for (i = 0; i < n; i++) {
         int inb = 0;
         for (j = 0; j < nb; j++) if (w[i][0] == b[j][0] && w[i][1] == b[j][1]) { inb = 1; break; }
-        keep[i] = (uint8_t)inb;
-        if (inb) k++; else hid++;
+        int wch = w[i][0] == 0x8459F6C8u && w[i][1] == 0x44E21C90u;
+        keep[i] = (uint8_t)(inb || wch);
+        if (inb) { k++; bk++; } else if (wch) k++; else hid++;
     }
-    if (k < NAKED_MIN || k > n || nb - k > NAKED_GAP_MAX || hid > NAKED_HIDE_MAX) return -1;
+    if (bk < NAKED_MIN || k > n || nb - bk > NAKED_GAP_MAX || hid > NAKED_HIDE_MAX) return -1;
     for (i = 0; i < n; i++) if (!keep[i])
         for (j = 0; j < n; j++) if (keep[j] && wp[i] == wp[j]) return -1;
     *kn = k; return 0;

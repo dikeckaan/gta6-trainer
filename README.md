@@ -17,6 +17,8 @@ Gerekenler: jailbreak yapılmış PS5, açık [Payload Manager](https://github.c
 
 Sayfa telefonda ve bilgisayarda çalışır, hileler yedi bölümde durur: **Açık** (o an açık olan hileler, tek tuşla kapanır), **Karakter**, **Araba**, **Polis**, **Para**, **Dünya**, **Hikâye**. Telefonda bölümler altta, bilgisayarda soldadır. Bölümün yanındaki sayı, o bölümde kaç hilenin açık olduğunu gösterir. Üstte oyundaki saat, yıldızlar, can, para ve depo görünür.
 
+**Arama** hileleri, çağrılabilecek arabaları ve şarkıları birlikte arar; Türkçe harf şart değildir ("isinlan" da olur). Bulunan arabayı **Çağır**, şarkıyı **Çal** tuşu doğrudan başlatır. Bilgisayarda `/` tuşu aramaya geçer, `Esc` temizler.
+
 PS5 yeniden başlayınca yalnız 4. adımı tekrarla ya da Payload Manager'ın **Autoload** listesine ekle.
 
 Mac ve Linux'ta tek komut (indirir, yükler, başlatır, açık hileleri geri açar):
@@ -30,7 +32,7 @@ English: download the ELF, open `http://PS5-IP:8084` (Payload Manager), upload i
 ## Geliştirme
 
 - Sayfa yalnız PS5'in kendi ağından (aynı /24) açılır.
-- `page.html` tek dosyadır, dışarıdan bir şey yüklemez. Yeni bir satır eklerken onu bir bölümün (`section.view`) içine koy: "Açık" listesi ve sayılar `.sw` anahtarlarından kendiliğinden çıkar.
+- `page.html` tek dosyadır, dışarıdan bir şey yüklemez. Yeni bir satır eklerken onu bir bölümün (`section.view`) içine koy: "Açık" listesi ve sayılar `.sw` anahtarlarından kendiliğinden çıkar. Satırın `data-ara` özelliğine, aranınca onu bulduracak öbür adları yaz.
 - `sh kur.sh PS5-IP` yanındaki derlemeyi kurar, adresi `.ps5` dosyasında hatırlar. Payload Manager yoksa dosyayı 9021'e yollar.
 - Derleme: `build.sh`, `../ps5-payload-sdk` yolunda ps5-payload-sdk ister. FW 14.40 için v0.50'den yeni crt gerekir
   (denenen commit: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
@@ -115,7 +117,7 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Para: envanter kaydı 0x48 bayt, vt 0xA2EF990: +0x08 içindekiler, +0x10 u16 kaç tane, +0x18 s64 miktar, +0x20 = 1<<63, +0x28 kendi kimliği, +0x30 üstündeki kayıt, +0x40 türü.
   Her karakterin cebi ayrı: karakter (tür = envanter +0x0C) > 0xC83AE766 > 0x58DD14DA > para. Eskiden belleği tarayıp ilk bulduğu cebi dolduruyordu ve o Jason'ındı, Lucia'da 0 görünüyordu; artık
   oynanan karakterinkini doğrudan buluyor. Cep boşken kayıt hiç yok: düğmeye basılınca bekler, oyun ilk parayı koyunca 20000 yapar (oyunda oldu). Sınır 20000, üstü alışverişi bozuyor (Kerosene research/cash).
-- Banka parası da aynı türden bir kayıt: kök (0xA1212100) > 0xC83AE766 > 0x58DD14DA > 0x9E5F7B71, iki karakterin ortak parası. Kökteki başka bir çantada 5000, 95000 ve 400000'lik üç kayıt var (0x937A1270, 0x788D0627, 0xA4373F43); toplamları oyunun banka sınırı, trainer onu geçirmez.
+- Banka parası da aynı türden bir kayıt: kök (0xA1212100) > 0xC83AE766 > 0x58DD14DA > 0x9E5F7B71, iki karakterin ortak parası. Kökteki başka bir çantada 5000, 95000 ve 400000'lik kayıtlar var (0x937A1270, 0x788D0627, 0xA4373F43); toplamları oyunun banka sınırı. Kariyerde ilerleyince oyun bir kayıt daha ekliyor (0x8D339A67, 100000; sınır 500000 iken 600000 oldu). Sınırdan fazlası istenince trainer önce son kaydı, sonra parayı yükseltir; en çok 2.000.000 $ (1.099.144 $ olan bir bankanın sınırı 2.000.000 idi). "Bankayı doldur" (`/api/bank/max`) parayı o anki sınırın 1 $ altına getirir, sınıra dokunmaz.
 - Takılan polis = "heat" kayıtları (0x4A dışında, yığında): +0 sayı ve 1, +0xC0 iki sayı (eşit olmayabilir), +0xD0 seviye karması, +0xD4 = 0x6B1418B5. 6 yıldızdan sonra seviye 6 (0x9326A70C) kalıyor.
   "Polisi tamamen sil" = yıldız + 0x4A alanları + bu seviyelerin 0 yapılması. 4 kayıt silindi, okunarak doğrulandı (Kerosene research/heat, MIT).
 - Lucia yerine Mandy: aşağıdaki "Mandy" başlığına bak.
@@ -161,7 +163,16 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
   Kayıt yüklenip liste Lucia'ya dönerse açık anahtar listeyi yeniden yazar. Kafanın trainer'la kendiliğinden gelmesi oyunda henüz görülmedi. `/api/key` ve `/api/kit` kaldırıldı.
 - `mix` = listedeki yalnızca Mandy'ye ait parça sayısı. "Lucia'yı getir" düğmesi (`/api/mandy/0`) `mix` varken temel listeyi Lucia'nınkine çevirir, kıyafet değişince geçerli olur; oyunda denenmedi, mantığı Mac'te sınandı.
   Karışık liste yedeğin üstüne yazılmaz. Yedek: konsolda `/data/gta6-trainer-lucia-base.bin`, burada `lucia-base.json`, ayrıca trainer'ın içinde (`LUCIA`).
+- 2026-12-27: "Yapılamadı" ve hiçbir şey değişmiyordu. Temel listenin yeri her yüklemede aynı değil: bu sefer 35'ti, Mandy 37 parça yazıyordu, trainer sığmayınca vazgeçiyordu. Arkadaki bellek 36 parçalık olduğu için
+  listeyi büyütmek yok. Yüz geldiğinde bile hiç takılmamış iki parça (0xF7B47268, 0x00F906AE) artık yazılmıyor, 35 parça sığıyor (`NW`). 35'ten az yer varsa sayfa bunu yazar (`room`). Mac'te 11 durumda sınandı,
+  oyunda liste kabul edildi (35 parça, 32'si yalnız Mandy).
 - Eski yol (model numarasını değiştirmek) kaldırıldı: model değişiyordu, görünüş Lucia kalıyordu.
+
+### Valentina (2026-12-28)
+
+- Mandy ile aynı yol (`WHOSE`, `on_mandy` 2). Listesi yanındaki gerçek Valentina'nın üstünden okundu: 34 parça (`valentina-parts.json`), iskelet Lucia'nınki, görünüş anahtarı 0xC53A43F1 (dosya 2075).
+  25'i yazılır (kafa 0xCC0BA891, 0x58BE41AE); takı, saat ve giysi yerlerindeki 9'u bırakıldı. Kıyafetsiz, Valentina açıkken çalışmaz.
+- `/api/valentina/1` ve `/0`. Konsolda açma ve geri alma denendi, liste Lucia'ya döndü; oyunda görünüşü henüz görülmedi. Mac sınaması: `valtest.py`.
 
 ## İlişki seviyesi ve Criminal Profile seçimi (2026-12-27)
 
@@ -293,10 +304,14 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 
 ## Araba çağır (2026-12-27)
 
-Çevrede olmayan bir modeli de getirir. Listede 146 dört tekerlekli araba var, lüks olanlar başta. Oyunda Grotti Itali RSX ile iki kez denendi, öteki modeller denenmedi.
+Seçilen modeli arar, yakında çıkınca oyuncunun önüne getirir. Çevrede olmayan bir modeli oyuna yarattırması amaçlanmıştı ama bunun olduğu kanıtlanmadı (aşağıda). Listede 148 dört tekerlekli araba var, lüks olanlar (Randy'nin istek listesindeki 21 araba dahil) başta. Oyunda Grotti Itali RSX, Pegassi Tempesta, Piccia Furia ve Ubermacht Rebla GTS ile denendi.
 
-- Oyunun haritasında park yerleri listeler halinde durur (başı vt +0xA11EBE0, satırlar +0x30'dan sonra 0x60 arayla: +0 model joaat, +8 adın 64 bit özeti, +0x20 yer). Oyuncu bir yere 250-300 metre yaklaşınca oyun orada yazan modeli kendisi yaratır.
-- Trainer 150-500 metre uzaktaki yerlere istenen modeli yazar, ilk araba görününce listeleri eski haline çevirir, arabayı oyuncu durunca önüne getirir. Bu yüzden çağırdıktan sonra 200-300 metre sürmek gerekir. Beş dakikada gelmezse vazgeçer.
+- Oyunun haritasında park yerleri listeler halinde durur (başı vt +0xA11EBE0, satırlar +0x30'dan sonra 0x60 arayla: +0 model joaat, +8 adın 64 bit özeti, +0x20 yer). Oyuncu bir yere yaklaşık 325 metre kalınca oyun orada yazan modeli kendisi yaratır; o yer sonradan işaretlenirse geç kalınmış olur.
+- **İşaretlemenin işe yaradığı kanıtlanmadı (2026-12-27 akşamı ölçüldü).** İşaretliyken dolan yaklaşık 155 yere (Thrax ve Rebla çağrıları) istenen araba bir kez bile gelmedi, iki kopyası da işaretli olanlar dahil. Listeler 1500-2400 metrede yükleniyor, oyun uzak görüntüyü 400 metreden önce hazırlıyor; model büyük ihtimalle yüklenirken seçiliyor ve satır sonradan okunmuyor.
+- Çağrı kapalıyken de lüks listesindeki 26 modelin 12'si 400 metre içindeydi; Rebla'lar trainer'ın dokunmadığı 64 satırlık bir listeden çıktı. Yani "gelen" arabalar büyük ihtimalle kendiliğinden oradaydı, trainer yalnız önüne getirdi. Thrax yaklaşık 7 km sürülünce de çıkmadı.
+- Yakındaki 681 arabanın 502'si bu listelerden değil (trafik vb.). 12 satırdan uzun listeler (2537 tane, çoğu 44-64 ayrı model) hiç işaretlenmiyor, denenmedi.
+- Trainer 250-1400 metre uzaktaki yerlere istenen modeli yazar, ilk araba görününce listeleri eski haline çevirir, arabayı oyuncu durunca önüne getirir. Bu yüzden çağırdıktan sonra 300-500 metre sürmek gerekir (Tempesta yaklaşık 400 metrede geldi). Oyuncu 120 metre ilerledikçe yeni yerleri ekler, 1600 metre geride kalanları geri koyar; gelen araba geride bırakılırsa yenisini arar. Sayfa çağrıdan beri kaç metre gidildiğini yazar (`call`ın son sayısı, ışınlanma sayılmaz). Beş dakikada gelmezse vazgeçer.
+- Sahil gibi yerlerde park yerlerinin çoğu bisiklet, scooter ve jet ski içindir, araba konmaz: bir ölçümde 243 yerin 23'ü uygundu.
 - `keys.h`: modellerin 64 bit özetleri. Komut `POST /api/call/<joaat>`, `call/0` vazgeçer, liste `GET /api/models`.
 
 ## Araba gücü (2026-12-27)
@@ -308,9 +323,43 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Tamirhaneye girmemiş arabada motor ve vites kaydı o modelin bütün arabalarında ortaktır. Oraya yazılmaz: arabanın iki işaretçisi (0x12 +0x108, 0x10 +0x18) ortalıkta olmayan bir modelin (Wheelchair, yoksa MTL CR5013 ya da Boomazoom) kaydına çevrilir, o kayda arabanın kendi ayarlarının güçlendirilmiş kopyası yazılır. İnince ikisi de eski haline döner.
 - Fren kaydının işaretçisi yalnız 0x17 listesinde. Listeye dokunulmadığı için modifiyesiz arabada fren, sürüş boyunca o kaydı kullanan öbür arabalarda da güçlenir.
 - Motorun hesaplanmış gücü (0x12 +0x170, +0x174; 0x10 +0x78) araba yaratılırken bir kez bulunur, o da aynı oranda yükseltilir.
+- Ölçülen motor gücü: Itali RSX 645 → 1000, Tempesta 470 → 728. Patlak lastik (hasar kaydının ikinci sayısı) bunu yola aktarmaz; sayfa uyarır.
 - Puanlar: tablo işaretçisi +0xCB72050, satır 0x70, anahtar 64 bit ad, +0x40'tan on sayı, 100'ü 1 puan.
 - Kapatınca, inince, araba değişince ve trainer kapanınca eski değerler geri yazılır. Görünen parçalar değişmez.
 
 ## Uyku modu ve tek kopya (2026-12-27)
 
 Konsol uykuya geçince trainer'ın 6171 sayfası ölüyor, program ise hileler açık olarak çalışmaya devam ediyordu. Sonra kurulan yeni kopyada kapatılan hileleri arkadaki eskisi geri açıyordu. Artık sayfa beş saniyede bir içeriden yoklanır ve ölmüşse yeniden açılır; `/data/gta6-trainer.pid` dosyasında başka numara gören kopya kendini kapatır. Uykudan sonra kendini açması Mac'te sınandı, konsolda henüz görülmedi.
+
+## Bornozun yerine giy (2026-12-27)
+
+- Gardıropta bornozu seçince Jason'a oyunun başka bir hazır kıyafetini giydirir. Oyunda denendi. Özel kıyafet 4-6 (2026-12-27) `kiyafetler.md`'deki hazır takımlardan eklendi, henüz oyunda denenmedi.
+- Nasıl çalıştığı ve nasıl bulunduğu: [docs/gardirop-degistirme.md](docs/gardirop-degistirme.md). Okuma aracı `gardirop.py`, testi `robetest.py`.
+
+## Silah kodları (2026-12-27, yalnız okundu)
+
+- Eldeki silah: envanter (0x26 bileşeni +0x18) +0x400 = silah kaydının kimliği. 0x19 bileşeni +0x1C8 aynı kimlik, +0x1B8 silahın kodu. Silah değişince ikisi birlikte değişti.
+- Silah kaydı (vt 0xA2EFB10, 0xB0 bayt) para kaydıyla aynı düzende: +0x28 kimlik, +0x30 üstündeki, +0x38 tanım, +0x40 yuva. Tanımda +0x08 = kod (GTA'nın joaat adı), +0x10 = tür (bütün silahlarda 0xE68A4A98).
+  Silahlar karakter > 0x5FF915FB altında. Yuvalar: 0x7A78C04D, 0xB0D77466, 0x1D2757A5. Parçaları vt 0xA2EFBD0.
+- Mermi kaydı (vt 0xA2EF750, 0x48 bayt, yuva 0xB0117842) karakterin altında, +0x18 = kaç tane. Tutan adlar: AMMO_PISTOL, AMMO_SMG, AMMO_REVOLVER, AMMO_MG.
+- Bomba atar: silah 0x7115D13A, mermisi 0x57BD498F (o an 12 tane), gövde parçası 0x8A61AC9B (yuva 0xDB6F4FA0) ve altında 0x60ABD50D, 0xE03724F3, 0x904AE632, 0x18F93DFD
+  (yuvalar 0x742614EC, 0x20D21CDC, 0xCDD44C6D, 0xB489B2C3). Yuvası 0x1D2757A5. Oyuna eklemek henüz denenmedi.
+
+## Yeni kıyafetler (2026-12-27)
+
+Karakter > Yeni kıyafetler, gardıroptaki kayıtlı kıyafet yuvalarına hazır takım ekler; bornoza ve öteki takımlara dokunmaz. Jason'a 10, Lucia'ya 10 takım var, her karakterin 10 yuvası olur.
+
+- **Nasıl:** her karakterin oyunun bellek havuzunda 31 yuvalık bir gardırop listesi var: yuva anahtarı, takım tablosundaki satır (u16) ile o satırın yaşı (u16), ad kodu, 0. Oyun bir yuvaya başka satır verebildiği için satır hep bu listeden okunur; yaşı tutmayan satıra yazılmaz. Oyuncunun kayıtlı kıyafetleri 8, 12, 15, 17, 19, 22, 23, 25, 29, 30 numaralı yuvalardır; 20 numarayı oyun göstermez. Boş yuvaya, kullanılmayan bir satırın boş duran listesi taşınır, parçalar yazılır. Kod: `outfits.h`, deneme: `python3 outtest.py`.
+- **Liste nasıl bulunur:** sabit veride ona giden bir yol yok. Havuzda `{liste, 31, 31}` kaydı aranır, 31 anahtarın hepsi tutmalıdır. Bulununca saklanır, 5 saniyede bir denetlenir.
+- **Adlar:** oyunun kendi yazılarından bir kod (Soldier, SWAT, Mascot gibi), serbest metin yazılamaz. Trainer yalnız kendi eklediği ve adı boş olan takıma ad verir; oyunda seçtiğin ad kalır.
+- **Kapıdan çıkınca:** bornozla evden çıkınca oyunun giydireceği takım seçilir. Gardırop kaydının `+0x14` alanına o takımın yuva kodu yazılır (normalde günlük kıyafet, `9D26590D`). Yalnız eklenmiş bir takım seçilebilir; takım çıkarılır ya da yuvası boşalırsa günlük kıyafete döner. Deneme: kapıda gerçekten giydirdiği henüz görülmedi. Ayrıntı: `docs/bornoz-kapi-raporu.md`.
+- **Çıplak (bodygenitals):** Jason'ın 10. yuvası (sayfada "Çıplak (bodygenitals)", eski Atlet ve şort) tek parça taşır: `7D49E472` / `339EBDBA` = bodygenitals, yuva `2A7A13A4` (kiyafetler.md). Kıyafet parçası yoktur; giyilince temel beden kalır, bodygenitals açık olur. Kapıdan çıkınca bu seçilirse dışarıda çıplak kalması beklenir; oyunda henüz denenmedi. Adı oyunda hâlâ oyunun kendi pijama yazısı olarak görünür (`OLAB[19]`).
+- **Çıkarmak:** aynı yerden "Çıkar". Takım üstündeyken çıkarmaz.
+- **Kaynak:** parça kodları ve yuva bilgisi [Save Garage](https://github.com/NotHGM/save-garage) (NotHGM, GPL v3), eşya adları [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes).
+
+### Lucia'nın kıyafetini düzenleme
+
+- `GET /api/dolap/1`: üstündeki (gardırop tutucusu +0x10) ve kapıdan çıkınca giyilecek (+0x14) kıyafetin parçaları, bir de sahip olunan giysiler {kod, tür}. Gardırop = 0x3DABBFA7 türü eşya; her giysinin tanımı +0x38'de, tanımın +8'i parça kodu. Tanımlar 0x80000000000 üstünde, çekirdeğin bölge listesinde görünmez ama okunur.
+- `POST /api/kom/door/KİM/YER`: kapıda o yerdeki kıyafet giyilir, 10 = günlük kıyafet.
+- `giysiler.json`: tür, kod ve oyundaki ad (Save Garage kataloğundan, GPL v3). `_J` yalnız Jason'a göre olanlar.
+- Sayfa üstü ya da altı açıkta kalan kıyafeti kaydetmez; etek ve elbise altına külot, tayt ya da mayo ister.
