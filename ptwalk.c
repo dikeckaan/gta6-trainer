@@ -229,7 +229,7 @@ int ptwalk_write(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
 
 /* gta6-trainer addition: a write of 1..8 bytes that stays inside one page and is
  * only made when
- *  - the page is mapped present, writable, user and not executable, and
+ *  - the page is mapped present, writable and user, and
  *  - `ref`, the bytes a normal debug read returned for the aligned 64-byte line that
  *    holds `va`, is what the translated physical line holds.
  * Returns 0 on success, >0 when refused before writing, <0 on a failed copy. */
@@ -244,7 +244,7 @@ int ptwalk_write_checked(uint32_t pid, uint64_t va, const void *src, uint64_t le
     if (!cr3 || (cr3 & 0xFFF) || cr3 >= PTW_PHYS_BOUND || pair[0] - cr3 != g_ptw_dmap) return 4;
     if (ptw_walk_leaf(g_ptw_dmap, cr3, line, &e, &lvl)) return 5;
     if (lvl == 3) size = 0x1000ULL; else if (lvl == 2) size = 0x200000ULL; else if (lvl == 1) size = 0x40000000ULL; else return 5;
-    if (!(e & 1) || !(e & 2) || !(e & 4) || !(e >> 63)) return 6;
+    if (!(e & 1) || !(e & 2) || !(e & 4)) return 6; /* the game's code cannot be written to, so a page that can is data, also while it is open for the piece of araba.c */
     uint64_t phys = ((e & PTW_PHYS_MASK) & ~(size - 1)) + (line & (size - 1));
     if (phys + 64 > PTW_PHYS_BOUND) return 7;
     if (kernel_copyout((intptr_t)(g_ptw_dmap + phys), now, 64)) return 8;

@@ -180,9 +180,10 @@ static const struct region *region(uint64_t a, uint64_t n) {
     for (unsigned i = 0; i < g_nr; i++) if (a >= g_r[i].s && a + n <= g_r[i].e && a + n > a) return &g_r[i];
     return NULL;
 }
+/* Code is never read. Data that can also run is: ps5debug opens the whole of the game's data for the piece in it (sp_in), and it stays so until the game is closed. */
 static int rd(uint64_t a, void *o, size_t n) {
     const struct region *r = region(a, n);
-    if (!r || !(r->prot & 1) || (r->prot & 4) || (r->type == KVME_TYPE_DEVICE && (r->prot != 3 || r->e - r->s < (16u << 20)))) return -1;
+    if (!r || !(r->prot & 1) || (r->prot & 6) == 4 || (r->type == KVME_TYPE_DEVICE && (r->prot != 3 || r->e - r->s < (16u << 20)))) return -1;
     return mdbg_copyout(g_pid, (intptr_t)a, o, n);
 }
 /* heap only: read/write, never executable, one of the game's large pools */
@@ -850,14 +851,20 @@ static struct { int phase, tries, home, noz, quiet; uint64_t ent; float dst[3], 
 #define VT_GAS 0xA1DECE0ull /* component 0x10 of a car: +0x68 the gas, 0 to 1 */
 #define VT_WHEEL 0xA1DEC20ull /* component 0x0C: +0x148 angle of the front wheels, left is positive, about half a radian at most */
 static struct { int on; unsigned keys, t, key_t; uint64_t ent; float w[3], home[3], f[2], v; } g_clip;
+static struct { int st, exact, pid; unsigned t0, t; float to[3], face; } g_te; /* going there by the game itself (sp_* below): st 1 asked, 2 on the way */
+static int on_alone; /* the car stays where it is */
 static float g_spot[3], g_last[3]; static int g_spotok, g_lastok, g_goes, g_goback;
 static int here(float *w) { uint64_t e, i = inst_of(&e); return i ? world(i + 0x80, w) : -1; }
-static int go_to(const float *w) {
-    if (g_go.phase == 1 || g_clip.on || !(w[0] > -9000.f && w[0] < 9000.f && w[1] > -9000.f && w[1] < 9000.f && w[2] > -50.f && w[2] < 1500.f)) return -1;
-    memset(&g_go, 0, sizeof g_go); if (!inst_of(&g_go.ent) || g_go.ent == g_p.ped || here(g_go.from)) return -1; /* on foot the game puts him back, what holds his place is not found yet */
-    memcpy(g_go.dst, w, 12); memcpy(g_last, g_go.from, 12); g_lastok = 1; g_go.t0 = now_ms(); g_go.phase = 1; g_goes++;
+static void te_new(void);
+static int go_way(const float *w, int exact, float face) { /* exact: TP_*; face 1e9 leaves him as he stands */
+    if (g_go.phase & 1 || g_clip.on || !(w[0] > -12000.f && w[0] < 12000.f && w[1] > -12000.f && w[1] < 12000.f && w[2] > -100.f && w[2] < 1500.f)) return -1;
+    memset(&g_go, 0, sizeof g_go); if (!inst_of(&g_go.ent) || here(g_go.from)) return -1;
+    memcpy(g_go.dst, w, 12); memcpy(g_last, g_go.from, 12); g_lastok = 1; g_go.t0 = now_ms(); g_go.phase = 3; g_goes++;
+    memcpy(g_te.to, w, 12); g_te.exact = exact; g_te.face = face; g_go.noz = !(exact & 7); g_te.pid = g_pid; g_te.t0 = g_te.t = g_go.t0; g_te.st = 1; te_new();
     float d = (w[0] - g_last[0]) * (w[0] - g_last[0]) + (w[1] - g_last[1]) * (w[1] - g_last[1]); g_go.hold = d > 1.5e6f ? 7000 : d > 2.5e5f ? 4000 : 2500; return 0;
 }
+static int go_to(const float *w) { return go_way(w, 1, 1e9f); }
+static int go_me(const float *w, int exact, float face) { return go_way(w, exact | (on_alone ? 8 : 0), face); }
 /* The street in front of the two body shops seen so far, where the game takes the dents out: the nearer one. */
 static int go_shop(void) {
     static const float SHOP[][3] = {{154.1f, 298.5f, 2.5f}, {1819.2f, 919.1f, 3.3f}}; float w[3], b = 0.f; int k = -1;
@@ -873,12 +880,38 @@ static int marker(float *w) {
     return w[0] > -9000.f && w[0] < 9000.f && w[1] > -9000.f && w[1] < 9000.f && (w[0] != 0.f || w[1] != 0.f) ? 0 : -1;
 }
 static int go_mark(void) { /* with no height of its own: from above, higher each time the ground was not there */
-    float w[3]; int no; if (player() || marker(w)) return -1; no = !(w[2] > -50.f && w[2] < 1500.f) || w[2] == 0.f; if (no) w[2] = 40.f;
-    if (go_to(w)) return -1; g_go.noz = no; return 0;
+    float w[3]; if (player() || marker(w)) return -1; w[2] = 40.f; return go_me(w, 0, 1e9f); /* the height it has is not the ground's */
+}
+static int go_ahead(void) { float w[3]; return player() || here(w) ? -1 : go_me(w, 2, 1e9f); }
+/* What the mission wants reached: its sign on the map. The signs: +0x88 the kind, +0xD0 where, +0x100 its picture, +0x114 bit 3 on the way
+ * there is a line, +0x140 its number, +0x14A put away. */
+#define VA_SIGNS 0xE685B98ull
+#define VA_GOAL 0xAEECAD0ull
+#define VA_MARKSIGN 0xAEEC338ull
+static int goal(float *w) {
+    static uint8_t b[0x150 * 200]; uint64_t p, base, mark; uint32_t n[2], num, v; int best = -1; float q[2];
+    if (!g_base || rd(g_base + VA_SIGNS, &p, 8) || !p || rd(p, &base, 8) || rd(p + 8, n, 8) || n[0] != 0x150 || n[1] > 20000 || rd(g_base + VA_GOAL, &num, 4) || rd(g_base + VA_MARKSIGN, &mark, 8)) return -1;
+    for (uint32_t i = 0; i < n[1] && best < 1; i += 200) {
+        uint32_t k = n[1] - i < 200 ? n[1] - i : 200; if (rd(base + (uint64_t)i * 0x150, b, k * 0x150)) return -1;
+        for (uint32_t j = 0; j < k && best < 1; j++) {
+            const uint8_t *e = b + j * 0x150; memcpy(&v, e + 0x100, 4); if (e[0x14A] || !v || base + (uint64_t)(i + j) * 0x150 == mark) continue;
+            memcpy(q, e + 0xD0, 8); if (!(q[0] > -12000.f && q[0] < 12000.f && q[1] > -12000.f && q[1] < 12000.f)) continue;
+            memcpy(&v, e + 0x140, 4); int now = num && v == num; memcpy(&v, e + 0x88, 4);
+            if (now || (best < 0 && (v == 0x1857A152u || e[0x114] & 8))) { best = now; w[0] = q[0]; w[1] = q[1]; w[2] = 40.f; }
+        }
+    }
+    return best < 0 ? -1 : 0;
+}
+static int go_goal(void) { float w[3]; return player() || goal(w) ? -1 : go_me(w, 0, 1e9f); }
+static int goal_there(void) { static unsigned t; static int is; unsigned n = now_ms(); float w[3]; if (!t || n - t > 3000) { t = n ? n : 1; is = !goal(w); } return is; }
+static int go_place(const char *c) { /* x/y/z in tenths of a metre, the heading in hundredths; z -999999 is not known, heading 999999 neither */
+    int v[4]; float w[3], f; if (sscanf(c, "%d/%d/%d/%d", v, v + 1, v + 2, v + 3) != 4 || player()) return -1;
+    for (int i = 0; i < 3; i++) w[i] = (float)v[i] * 0.1f; f = v[3] == 999999 ? 1e9f : (float)v[3] * 0.01f; if (v[2] == -999999) { w[2] = 40.f; return go_me(w, 0, f); }
+    w[2] += 0.5f; return go_me(w, 3, f);
 }
 static void go_step(void) {
     uint64_t e, i, b; float w[3], m; const float zero[3] = {0, 0, 0}; unsigned t = now_ms();
-    if (!g_go.phase) return; if (!(i = inst_of(&e)) || e != g_go.ent) { if (t - g_go.t0 > 15000) g_go.phase = 0; return; }
+    if (!g_go.phase || g_go.phase == 3) return; if (!(i = inst_of(&e)) || e != g_go.ent) { if (t - g_go.t0 > 15000) g_go.phase = 0; return; }
     if (g_go.phase == 1) {
         if (t - g_go.t0 > g_go.hold) { g_go.phase = 2; g_go.t0 = t; return; }
         memcpy(w, g_go.dst, 12); w[2] += e == g_p.ped ? 0.3f : 0.7f; square(g_tp.p, w); memcpy(g_tp.w, w, 12); g_tp.w[3] = g_tp.p[3];
@@ -895,7 +928,7 @@ static void go_step(void) {
 }
 static uint64_t vcomp(uint64_t car, uint32_t kind, uint64_t vt, uint32_t min);
 static int clip_on(void) {
-    uint64_t i, e; float f[3], r; if (g_clip.on) return 0; if (g_go.phase == 1 || !(i = inst_of(&e)) || e == g_p.ped || rd(i + 0x60, f, 12)) return -1;
+    uint64_t i, e; float f[3], r; if (g_clip.on) return 0; if (g_go.phase & 1 || !(i = inst_of(&e)) || e == g_p.ped || rd(i + 0x60, f, 12)) return -1;
     memset(&g_clip, 0, sizeof g_clip); if (world(i + 0x80, g_clip.w) || !((r = root(f[0] * f[0] + f[1] * f[1])) > 0.1f && r < 1.1f)) return -1;
     memcpy(g_clip.home, g_clip.w, 12); g_clip.f[0] = f[0] / r; g_clip.f[1] = f[1] / r; g_clip.ent = e; g_clip.t = now_ms(); g_go.phase = 0; g_clip.w[2] += 0.5f; g_clip.on = 1; return 0;
 }
@@ -1111,7 +1144,7 @@ static uint64_t pick(const uint8_t *v, uint64_t at, uint64_t skip, uint32_t mode
 static struct { Br a, b; unsigned t0; } g_sw; /* two cars trading places */
 static int bring(uint32_t model) {
     static uint8_t v[VEHS * 0x100]; uint64_t at, car, i, e, best; float f[3], r, w[3];
-    if (g_br.car || g_sw.t0 || g_clip.on || g_go.phase == 1 || !model || cars_in(v, &at, &car) || !(i = car ? inst_car(car) : inst_of(&e)) || world(i + 0x80, w) || rd(i + 0x60, f, 12) || !((r = root(f[0] * f[0] + f[1] * f[1])) > 0.1f && r < 1.1f)) return -1;
+    if (g_br.car || g_sw.t0 || g_clip.on || g_go.phase & 1 || !model || cars_in(v, &at, &car) || !(i = car ? inst_car(car) : inst_of(&e)) || world(i + 0x80, w) || rd(i + 0x60, f, 12) || !((r = root(f[0] * f[0] + f[1] * f[1])) > 0.1f && r < 1.1f)) return -1;
     if (car && (at = body(car)) && !rd(at + 0x180, w, 12) && dot(w, w) > 4.f) return -1; /* not in front of a car on the move */
     if (!(at = car_pool()) || world(i + 0x80, w)) return -1;
     best = pick(v, at, car, model);
@@ -1122,99 +1155,316 @@ static int bring(uint32_t model) {
     g_br.t0 = now_ms(); g_br.car = best; bring_step(); return 0;
 }
 /* Calling a car that is nowhere around. The game parks cars at places that come with the map: each has a list (class VT_PARK, its rows
- * right behind it) of the models it may draw, and it draws when the player gets within some 250 m of the place. While a call runs, the
- * lists of the places farther off hold nothing but the wanted car; the first one that comes of it is brought, and the lists are
- * put back. NOT PROVEN to bring the car: 12 of 26 models came within 400 m with nothing changed, and some 156 changed places gave the
- * wanted one 0 times (2026-12-27). As the player drives on, the places ahead are added and those left behind put back (Tempesta: it came after some 400 m). A row, 0x60: joaat, 0, 64-bit name, variant (none in the ones used), place in metres, turn, four wheels. Only the two names
- * are written, and only over names that keys.h knows; back only where they are still the ones written, as the map comes and goes. */
+ * right behind it) of the models it may draw, all over the map at once. Writing another model into the rows does nothing (some 1700 places
+ * passed that way never gave the wanted car, 2026-12-28), so they are only read: where the wanted model really stands. From there it is
+ * brought as soon as the game has drawn it. A row, 0x60: joaat, 0, 64-bit name, variant, place in metres, turn, four wheels. */
 #define VT_PARK 0xA11EBE0ull
 #define PK_FROM 0x1000000000ull
 #define PK_TO 0x1050000000ull
-#define PK_ROWS 8192u
-#define PK_LIST 12u
-#define PK_NEAR 250.f /* the game fills them from some 300 to 450 m off: nearer ones have their car already */
-#define PK_FAR 1400.f /* and a fast car makes 60 m/s, with a few seconds for each look around */
-#define PK_STEP 120.f
-#define PK_LEFT 1600.f
+#define PK_LIST 64u
+#define PK_BEST 16u
+#define PK_ALL 16384u
 #define PK_CHUNK 0x100000u
-#define CALL_MS 300000u
-typedef struct { uint64_t list, at, key; uint32_t h, n; float x, y; } Park;
-static Park g_pk[PK_ROWS];
-static struct { int phase, res, pid, seen, bad; uint32_t want, n, i; uint64_t key, pos; unsigned t0, t; float me[3]; int again; float at[3], gone; } g_ca; /* phase: 1 looking for places, 2 writing, 3 waiting for the car, 4 putting back */
+#define PK_SEEN 200.f /* this near to a place its car would be there */
+#define PK_WAIT 25000u
+#define CALL_MS 900000u
+static float g_pk[PK_BEST][3], g_all[PK_ALL][3]; /* the wanted model's places; those of any car, to land at */
+static struct { int phase, res, pid, seen; uint32_t want, n, all; uint64_t key, pos; unsigned t0, t, near; float me[3], d; } g_ca; /* phase: 1 looking for places, 3 waiting for the car */
 static uint64_t key_of(uint32_t h) { for (unsigned i = 0; i < sizeof KEYS / sizeof *KEYS; i++) if (KEYS[i].h == h) return KEYS[i].k; return 0; }
-static uint32_t park(uint64_t a, uint8_t *b) { /* the rows of a list that can be changed: how many, 0 when it is not one */
-    uint64_t q[3], k; uint32_t n, t[24];
+static float flat2(const float *a, const float *b) { float x = a[0] - b[0], y = a[1] - b[1]; return x * x + y * y; }
+static uint32_t park(uint64_t a, uint8_t *b) { /* the rows of a list: how many, 0 when it is not one */
+    uint64_t q[3]; uint32_t n;
     if ((a & 15) || !heap(a, 0x30) || rd(a, q, sizeof q) || q[0] != g_base + VT_PARK || q[2] != a + 0x30) return 0;
-    n = (uint32_t)q[1]; if (!n || n > PK_LIST || q[1] >> 32 != n || !heap(a + 0x30, n * 0x60) || rd(a + 0x30, b, n * 0x60)) return 0;
+    n = (uint32_t)q[1]; return !n || n > PK_LIST || q[1] >> 32 < n || !heap(a + 0x30, n * 0x60) || rd(a + 0x30, b, n * 0x60) ? 0 : n;
+}
+static void park_add(const float *w) { /* the nearest ones are kept */
+    uint32_t k = g_ca.n, i; for (i = 0; i < g_ca.n; i++) if (flat2(g_pk[i], w) < 1.f) return;
+    if (k == PK_BEST) { for (k = 0, i = 1; i < PK_BEST; i++) if (flat2(g_pk[i], g_ca.me) > flat2(g_pk[k], g_ca.me)) k = i; if (flat2(g_pk[k], g_ca.me) <= flat2(w, g_ca.me)) return; }
+    else g_ca.n++;
+    memcpy(g_pk[k], w, 12);
+}
+static void park_list(const uint8_t *r, uint32_t n) { /* a place where at least every other draw gives the wanted model */
+    uint32_t t[24], c = 0; uint64_t k; float w[3], at[3]; int car = 0;
     for (uint32_t i = 0; i < n; i++) {
-        memcpy(t, b + i * 0x60, 0x60); memcpy(&k, t + 2, 8);
-        if (t[1] || !k || t[4] || t[5] || t[6] || t[7] || t[16] != 4 || t[17] != 4 || key_of(t[0]) != k) return 0;
+        memcpy(t, r + i * 0x60, 0x60); memcpy(&k, t + 2, 8); memcpy(w, t + 8, 12); if (t[1] || t[16] != 4 || t[17] != 4 || !(w[0] > -9000.f && w[0] < 9000.f && w[1] > -9000.f && w[1] < 9000.f && w[2] > -50.f && w[2] < 1500.f)) continue;
+        if (!car && k && key_of(t[0]) == k) { car = 1; if (g_ca.all < PK_ALL) memcpy(g_all[g_ca.all++], w, 12); }
+        if (t[0] == g_ca.want && k == g_ca.key) { if (!c++) memcpy(at, w, 12); }
     }
-    return n;
-}
-static int park_put(const Park *p, int on) { /* one row; 0 done or no longer ours, -1 not written */
-    uint64_t q[3], k; uint32_t t[4], h = on ? g_ca.want : p->h; uint64_t key = on ? g_ca.key : p->key;
-    if (!heap(p->list, 0x30) || rd(p->list, q, sizeof q) || q[0] != g_base + VT_PARK || q[1] != (p->n | (uint64_t)p->n << 32) || q[2] != p->list + 0x30 || !heap(p->at, 16) || rd(p->at, t, 16) || t[1]) return 0;
-    memcpy(&k, t + 2, 8);
-    if ((t[0] != p->h && t[0] != g_ca.want) || (k != p->key && k != g_ca.key) || (on && (t[0] != p->h || k != p->key))) return 0;
-    if (k != key && wr(p->at + 8, &key, 8) < 0) return -1;
-    return t[0] != h && wr(p->at, &h, 4) < 0 ? -1 : 0;
-}
-static void park_add(uint64_t list, uint32_t n, uint32_t i, const uint8_t *row, const float *w) {
-    uint64_t at = list + 0x30 + i * 0x60, k; uint32_t h, j = 0; memcpy(&h, row, 4); memcpy(&k, row + 8, 8);
-    while (j < g_ca.n && g_pk[j].at != at) j++;
-    if (j < g_ca.n && h == g_ca.want && k == g_ca.key) return; /* changed the last time round */
-    if (j == g_ca.n) g_ca.n++;
-    g_pk[j] = (Park){list, at, k, h, n, w[0], w[1]};
+    if (c && c * 2 >= n) park_add(at);
 }
 static void park_find(void) { /* one piece of the pool the map lies in */
-    static uint8_t b[PK_CHUNK], r[PK_LIST * 0x60]; uint64_t s = PK_TO, e = 0, vt = g_base + VT_PARK, v; uint32_t len, n; float f[3];
+    static uint8_t b[PK_CHUNK], r[PK_LIST * 0x60]; uint64_t s = PK_TO, e = 0, vt = g_base + VT_PARK, v; uint32_t len, n;
     for (unsigned i = 0; i < g_nr; i++) {
         uint64_t x = g_r[i].s < g_ca.pos ? g_ca.pos : g_r[i].s;
         if (x < s && x < g_r[i].e && heap(x, 1)) { s = x; e = g_r[i].e; }
     }
-    if (!e) { g_ca.phase = 2; g_ca.i = 0; return; }
+    if (!e) { g_ca.phase = 3; return; }
     if (e > PK_TO) e = PK_TO;
-    len = e - s < PK_CHUNK ? (uint32_t)(e - s) : PK_CHUNK; g_ca.pos = len == PK_CHUNK ? s + len - 0x60 : s + len;
-    if (len < 0x70 || rd(s, b, len)) return;
-    for (uint32_t o = 0, last = len - 0x60; o < last + (len != PK_CHUNK); o += 16) { /* the last 0x60 come again with the next piece */
-        memcpy(&v, b + o, 8); if (v != vt) continue;
-        memcpy(f, b + o + 0x50, 12); float x = f[0] - g_ca.me[0], y = f[1] - g_ca.me[1], d = x * x + y * y;
-        if (!(d > PK_NEAR * PK_NEAR && d < PK_FAR * PK_FAR) || !(n = park(s + o, r)) || g_ca.n + n > PK_ROWS) continue;
-        for (uint32_t i = 0; i < n; i++) park_add(s + o, n, i, r + i * 0x60, f);
-    }
+    len = e - s < PK_CHUNK ? (uint32_t)(e - s) : PK_CHUNK; g_ca.pos = s + len;
+    if (len < 16 || rd(s, b, len)) return;
+    for (uint32_t o = 0; o + 8 <= len; o += 16) { memcpy(&v, b + o, 8); if (v == vt && (n = park(s + o, r))) park_list(r, n); }
 }
-static void park_on(void) { /* the player has driven on: look around again */
-    float w[3], x, y; if (world(g_p.ped + 0x70, w)) return;
-    x = w[0] - g_ca.me[0]; y = w[1] - g_ca.me[1]; if (!(x * x + y * y > PK_STEP * PK_STEP)) return;
-    for (uint32_t i = g_ca.n; i-- > 0;) { x = g_pk[i].x - w[0]; y = g_pk[i].y - w[1]; if (x * x + y * y > PK_LEFT * PK_LEFT && !park_put(&g_pk[i], 0)) g_pk[i] = g_pk[--g_ca.n]; }
-    memcpy(g_ca.me, w, 12); g_ca.pos = PK_FROM; g_ca.again = 1; g_ca.phase = 1;
+static int park_next(const float *w) { /* the nearest place left, -1 none */
+    int k = -1; for (uint32_t i = 0; i < g_ca.n; i++) if (k < 0 || flat2(g_pk[i], w) < flat2(g_pk[k], w)) k = (int)i; return k;
+}
+static int park_go(void) { /* to another parking place near it, so that the game has room to draw the car */
+    float w[3], d, b = 0; int k, l = -1; if (g_ca.phase != 3 || g_ca.seen || player() || world(g_p.ped + 0x70, w) || (k = park_next(w)) < 0) return -1;
+    for (uint32_t i = 0; i < g_ca.all; i++) { float z = g_all[i][2] - g_pk[k][2]; d = root(flat2(g_all[i], g_pk[k])); if (d < 30.f || d > PK_SEEN - 20.f || z > 6.f || z < -6.f) continue; d = d > 110.f ? d - 110.f : 110.f - d; if (l < 0 || d < b) { b = d; l = (int)i; } }
+    if (l >= 0) memcpy(w, g_all[l], 12); else { memcpy(w, g_pk[k], 12); w[2] += 1.5f; }
+    if (go_to(w)) return -1;
+    g_ca.t0 = now_ms(); g_ca.near = 0; return 0;
+}
+static void park_miss(const float *w) { /* long enough beside a place and no car: that one is empty, and its neighbours */
+    int k = park_next(w); unsigned t = now_ms(); float p[3]; g_ca.d = k < 0 ? -1.f : root(flat2(g_pk[k], w));
+    if (k < 0 || g_ca.d > PK_SEEN || g_go.phase & 1) { g_ca.near = 0; return; }
+    if (!g_ca.near) g_ca.near = t | 1; if (t - g_ca.near < PK_WAIT || t - g_ca.near > 0x80000000u) return;
+    memcpy(p, g_pk[k], 12); g_ca.near = 0; for (uint32_t i = g_ca.n; i-- > 0;) if (flat2(g_pk[i], p) < 60.f * 60.f) { g_ca.n--; memmove(g_pk[i], g_pk[g_ca.n], 12); }
+    say(g_ca.n ? "Bu yer boşmuş. Bir daha bas, sıradakine gidelim" : "Yerleri boş çıktı. Biraz sonra bir daha çağır");
 }
 static int car_near(uint32_t model) { /* 1 there is one that nobody drives */
     static uint8_t v[VEHS * 0x100]; uint64_t at, car; if (cars_in(v, &at, &car)) return 0;
     for (uint32_t i = 0; i < VEHS; i++) if (car_id(v + i * 0x100, i) && at + i * 0x100ull != car && car_model(v + i * 0x100) == model && !driven(i) && inst_car(at + i * 0x100ull)) return 1;
     return 0;
 }
-static void call_back(uint32_t most) { /* puts rows back, last one first */
-    while (g_ca.n && most--) { if (park_put(&g_pk[g_ca.n - 1], 0) && ++g_ca.bad < 200) return; g_ca.bad = 0; g_ca.n--; } /* 200 tries for each */
-    if (!g_ca.n) { g_ca.phase = 0; g_ca.want = 0; }
+/* A car from nothing, in front of the player, as a menu inside the game does it: a small piece of code (araba.c) runs in the game for a few
+ * seconds and asks the game's own function for it. It needs ps5debug for one thing, opening the unused last page of the game's data for
+ * code; it is started when it is not there. The pointer the scripts are run through is turned to the piece only while it is needed, and
+ * only when nobody else has turned it. When this cannot be done, the car is looked for on the map as before. */
+#include "araba.h"
+#include "araba_bin.h"
+#include "kisi.h"
+#include "kisi_bin.h"
+#include "keys2.h"
+_Static_assert(sizeof ARABA >= AR_MAIL + sizeof(Mail) && sizeof ARABA <= AR_SIZE && sizeof KISI >= AR_MAIL + AR_BOX && sizeof KISI <= AR_SIZE, "araba");
+#define SP_DBG "/data/pldmgr/payloads/local/ps5debug-ng/ps5debug-NG_v1.3.5.elf"
+enum { SP_NODBG = 1, SP_OTHER, SP_ROOM, SP_PAUSED, SP_NO }; /* why it could not be done */
+static struct { int st, pid, why, asked, blob; unsigned t0, t, bad; } g_rm; /* the piece: st 0 not there, 1 on its way in, 2 at work, 3 on its way out */
+static struct { int st, why; unsigned t0, t; uint64_t old[2]; int oldpid; float dist; uint64_t key; } g_mk; /* the car: st 1 asked for, 2 the game is at it, 4 over */
+static struct { uint32_t want, clear, repair; int on; } g_po; /* the police: what the piece was told, and whether it still holds something */
+static struct { int st, pid, mode, res; unsigned t; uint64_t key, now, lead[2], mine[2]; } g_ki; static struct { uint32_t n, noff, set[KI_SET][2], off[KI_OFF]; int res; } g_giy; /* becoming somebody else: st 1 asked for, 2 the game is at it; res one of KI_, now who he is; blob above: 1 when kisi.c is in, not araba.c */
+static uint64_t allkey(uint32_t h) { for (unsigned i = 0; i < sizeof ALLK / sizeof *ALLK; i++) if (ALLK[i].h == h) return ALLK[i].k; return key_of(h); }
+static int sp_port(int port) {
+    struct sockaddr_in a; struct timeval tv = {2, 0}; int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return -1;
+    memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (connect(s, (struct sockaddr *)&a, sizeof a)) { close(s); return -1; } return s;
 }
-static void call_stop(int res) { if (g_ca.phase && g_ca.phase != 4) { g_ca.phase = 4; g_ca.res = res; g_ca.bad = 0; } }
-static void call_end(void) { call_stop(0); for (int i = 0; i < 400 && g_ca.phase; i++) call_back(PK_ROWS); } /* quit and swap: all at once */
-static int call_car(uint32_t model) {
-    uint64_t k = key_of(model);
-    if (!model) { call_stop(0); return 0; }
-    if (g_ca.phase || !k || player() || world(g_p.ped + 0x70, g_ca.me)) return -1;
-    float me[3]; memcpy(me, g_ca.me, 12); memset(&g_ca, 0, sizeof g_ca); memcpy(g_ca.me, me, 12); memcpy(g_ca.at, me, 12);
-    g_ca.pid = g_pid; g_ca.want = model; g_ca.key = k; g_ca.pos = PK_FROM; g_ca.t0 = now_ms(); g_ca.phase = car_near(model) ? 3 : 1; return 0;
+static int sp_ok(int s) { uint32_t v = 0; return recv(s, &v, 4, MSG_WAITALL) == 4 && v == 0x80000000u ? 0 : -1; }
+static int sp_ask(int s, uint32_t cmd, uint64_t at, uint32_t n, int prot) {
+    uint8_t b[32]; uint32_t h[4] = {0xFFAABBCCu, cmd, prot ? 20 : 16, (uint32_t)g_pid}; memcpy(b, h, 16); memcpy(b + 16, &at, 8); memcpy(b + 24, &n, 4); memcpy(b + 28, &prot, 4);
+    size_t z = prot ? 32 : 28; return send(s, b, z, 0) == (ssize_t)z ? sp_ok(s) : -1;
 }
-static int models_json(char *o, size_t cap) { /* [[model, name], ...]: what can be called */
-    size_t l = 1; o[0] = '[';
-    for (unsigned i = 0; i < sizeof KEYS / sizeof *KEYS; i++) for (unsigned j = 0; j < sizeof CARS / sizeof *CARS; j++) if (CARS[j].h == KEYS[i].h) {
-        int w = snprintf(o + l, cap - l, "%s[%u,\"%s\"]", l > 1 ? "," : "", KEYS[i].h, CARS[j].n); if (w > 0 && (size_t)w + 2 < cap - l) l += (size_t)w; break;
+static int sp_wr(int s, uint64_t at, const void *p, uint32_t n) { /* a write can be lost without a word: believe only what is read back */
+    uint8_t back[256]; const uint8_t *q = p;
+    for (uint32_t i = 0; i < n;) {
+        uint32_t z = n - i < 256 ? n - i : 256; int k = 0;
+        for (; k < 5; k++) { if (k) usleep(10000); if (!sp_ask(s, 0xBDAA0003u, at + i, z, 0) && send(s, q + i, z, 0) == (ssize_t)z && !sp_ok(s) && !rd(at + i, back, z) && !memcmp(back, q + i, z)) break; }
+        if (k == 5) return -1;
+        i += z;
     }
-    o[l] = ']'; return (int)l + 1;
+    return 0;
 }
+static void sp_start_dbg(void) {
+    static const char r[] = "POST /loadpayload:" SP_DBG " HTTP/1.1\r\nHost: 127.0.0.1\r\nX-PLDMGR-Request: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; char b[300]; int s = sp_port(8084); if (s < 0) return;
+    if (send(s, r, sizeof r - 1, 0) > 0) while (recv(s, b, sizeof b, 0) > 0) { } close(s);
+}
+static int sp_off(void) { /* the pointer back to the game's; 0 it is, or somebody else has it by now */
+    uint64_t v, orig = g_base + AR_ORIG; if (rd(g_base + AR_SLOT, &v, 8)) return -1; if (v != g_base + AR_ROOM) return 0;
+    int s = sp_port(744), r; if (s < 0) return -1; r = sp_wr(s, g_base + AR_SLOT, &orig, 8); close(s); return r;
+}
+static void sp_clean(void) { /* the room empty again: another menu looks for its place there */
+    static const uint8_t none[AR_SIZE]; uint64_t v; int s; if (rd(g_base + AR_SLOT, &v, 8) || v != g_base + AR_ORIG || (s = sp_port(744)) < 0) return; sp_wr(s, g_base + AR_ROOM, none, sizeof none); close(s);
+}
+#define SP_AT(f) (g_base + AR_ROOM + AR_MAIL + offsetof(Mail, f))
+static int sp_put(uint64_t at, const void *p, uint32_t n) { int s = sp_port(744), r; if (s < 0) return -1; r = sp_wr(s, at, p, n); close(s); return r; }
+static int sp_in(void) { /* 0 it runs in the game, -1 not yet, or why not */
+    static uint8_t code[AR_SIZE], now[AR_SIZE]; uint64_t v, room = g_base + AR_ROOM; Mail m; int s, r; uint32_t i; const unsigned char *piece = g_rm.blob ? KISI : ARABA; const uint32_t size = g_rm.blob ? sizeof KISI : sizeof ARABA;
+    if (rd(g_base + AR_SLOT, &v, 8)) return -1;
+    if (v != room && v != g_base + AR_ORIG) return SP_OTHER;
+    if ((s = sp_port(744)) < 0) { if (!g_rm.asked) { g_rm.asked = 1; sp_start_dbg(); } return now_ms() - g_rm.t0 > 12000 ? SP_NODBG : -1; }
+    if (rd(room, now, sizeof now)) { close(s); return SP_ROOM; }
+    if (v == room) { /* left there by a trainer that was stopped: the same piece goes on, another one leaves */
+        memcpy(&m, now + AR_MAIL, sizeof m); close(s);
+        if (!g_rm.blob && !memcmp(now, ARABA, AR_MAIL) && !memcmp(now + AR_MAIL + AR_BOX, ARABA + AR_MAIL + AR_BOX, sizeof ARABA - AR_MAIL - AR_BOX) && m.base == g_base) { g_po.want = m.want; g_po.clear = m.clear; g_po.on = m.on || m.con || m.safe; g_po.repair = m.repair; return 0; }
+        sp_off(); usleep(300000); sp_clean(); return -1;
+    }
+    for (i = 0; i < sizeof now && !now[i]; i++) { }
+    if (i < sizeof now) { close(s); if (memcmp(now, ARABA, 32) && memcmp(now, KISI, 32)) return SP_ROOM; sp_clean(); return -1; }
+    memset(&m, 0, sizeof m); m.go_on = g_base + AR_ORIG; m.base = g_base; g_po.want = g_po.clear = g_po.repair = 0; g_po.on = 0;
+    memcpy(code, piece, size); memset(code + AR_MAIL, 0, AR_BOX); memcpy(code + AR_MAIL, &m, 16); /* go_on and base, the same in both */
+    if (sp_ask(s, 0xBDAA0008u, room & ~0x3FFFull, 0x4000, 7) || sp_wr(s, room, code, size)) r = SP_ROOM;
+    else if (rd(g_base + AR_SLOT, &v, 8) || v != g_base + AR_ORIG) r = SP_OTHER; else r = sp_wr(s, g_base + AR_SLOT, &room, 8) ? SP_NO : 0;
+    close(s); return r;
+}
+static void sp_begin(uint64_t key, float dist) { g_mk.st = 1; g_mk.why = 0; g_mk.t0 = g_mk.t = now_ms(); g_mk.key = key; g_mk.dist = dist; g_rm.why = 0; g_rm.asked = 0; }
+static void sp_car(void) { /* the piece is there: the car */
+    unsigned t = now_ms(); Mail m; uint32_t st = AR_ASKED;
+    if (g_mk.st == 1) {
+        memset(&m, 0, sizeof m); m.key = g_mk.key; if (g_mk.oldpid == g_pid) memcpy(m.old, g_mk.old, 16);
+        if (sp_put(SP_AT(key), &m.key, offsetof(Mail, state) - offsetof(Mail, key)) || sp_put(SP_AT(dist), &g_mk.dist, 4) || sp_put(SP_AT(state), &st, 4)) { if (t - g_mk.t0 > 15000) { g_mk.st = 4; g_mk.why = SP_NO; } return; }
+        g_mk.st = 2; g_mk.t0 = g_mk.t = now_ms(); return;
+    }
+    if (t - g_mk.t < 50) return;
+    g_mk.t = t; if (rd(g_base + AR_ROOM + AR_MAIL, &m, sizeof m)) return;
+    if (m.state < AR_DONE && t - g_mk.t0 < (m.state == AR_ASKED ? 6000u : 18000u)) return;
+    g_mk.why = m.state == AR_DONE ? 0 : m.state == AR_ASKED ? SP_PAUSED : SP_NO; g_mk.st = 4; st = 0;
+    if (m.state == AR_DONE) { memcpy(g_mk.old, m.got, 16); g_mk.oldpid = g_pid; }
+    if (m.state < AR_DONE) sp_put(SP_AT(state), &st, 4); /* not later, when nobody waits for it any more */
+}
+static int sp_idle(void) { uint32_t on, con, safe; return !rd(SP_AT(on), &on, 4) && !rd(SP_AT(con), &con, 4) && !rd(SP_AT(safe), &safe, 4) && !on && !con && !safe; } /* it holds nothing any more */
+static void sp_pol(void) {
+    static unsigned last; unsigned t = now_ms(); uint32_t w = (on_wanted ? AR_POLICE : 0) | (on_car ? AR_CARE : 0) | (on_god ? AR_GOD : 0); if (g_ki.st) w = 0; /* it has to make room */
+    if (g_po.want != w && !sp_put(SP_AT(want), &w, 4)) { if (!(g_po.want & AR_CARE) && w & AR_CARE) { guard(0); guard_sweep(); } g_po.want = w; g_po.on = 1; } /* our own marks go first, the game sets its own */
+    if (t - last < 200) return;
+    last = t; if (!g_po.want && g_po.on && sp_idle()) g_po.on = 0;
+}
+static int pol_live(void) { return g_rm.st == 2 && g_rm.pid == g_pid && (g_po.want & AR_POLICE) != 0; } /* the game itself keeps the police away: our own writes are not needed then */
+static int care_live(void) { return g_rm.st == 2 && g_rm.pid == g_pid && (g_po.want & AR_CARE) != 0; }
+static int god_live(void) { return g_rm.st == 2 && g_rm.pid == g_pid && (g_po.want & AR_GOD) != 0; }
+static struct { int guns, ask, done; unsigned t; uint32_t n; } g_wp; /* the weapons: guns 1 asked for, 2 the game is at it */
+static int g_fixask; static unsigned g_fixask_t;
+static void te_new(void) { g_rm.why = 0; g_rm.asked = 0; }
+static void te_end(int why) { /* 0 there, 1 back where he was, 2 it could not be done this way: the old one, in a car */
+    g_te.st = 0; if (g_go.phase != 3) return;
+    if (why == 2 && g_go.ent != g_p.ped) { if (g_go.noz) g_go.dst[2] = 40.f; g_go.phase = 1; g_go.t0 = now_ms(); return; }
+    if (why) g_goback++; else g_goback = 0;
+    g_go.phase = 0;
+}
+static void sp_go(void) {
+    unsigned t = now_ms(); uint32_t v; uint32_t one = TP_ASKED, z = 0, ex = (uint32_t)g_te.exact;
+    if (g_te.st == 1) {
+        if (sp_put(SP_AT(to), g_te.to, 12) || sp_put(SP_AT(exact), &ex, 4) || sp_put(SP_AT(face), &g_te.face, 4) || sp_put(SP_AT(go), &one, 4)) { if (t - g_te.t0 > 15000) te_end(2); return; }
+        g_te.st = 2; g_te.t0 = g_te.t = now_ms(); return;
+    }
+    if (t - g_te.t < 50) return;
+    g_te.t = t; if (rd(SP_AT(go), &v, 4)) return;
+    if (v < 10 && t - g_te.t0 < (v == TP_ASKED ? 6000u : 60000u)) return;
+    if (v < 10) { sp_put(SP_AT(go), &z, 4); te_end(v == TP_ASKED ? 1 : 2); } else te_end(v == TP_THERE ? 0 : 1);
+}
+static void sp_guns(void) {
+    unsigned t = now_ms(); uint32_t v[4], one = 1, z = 0;
+    if (g_wp.guns == 1) { if (!sp_put(SP_AT(guns), &one, 4)) { g_wp.guns = 2; g_wp.t = t; } else if (t - g_wp.t > 15000) { g_wp.guns = 0; g_wp.done = -1; } return; }
+    if (t - g_wp.t < 300 || rd(SP_AT(guns), v, 12)) return;
+    if (v[0] >= 10) { g_wp.n = v[2]; g_wp.guns = 0; g_wp.done = 1; } else if (t - g_wp.t > 60000) { sp_put(SP_AT(guns), &z, 4); g_wp.guns = 0; g_wp.done = -1; }
+}
+static int guns_ask(void) { if (g_wp.guns) return 0; if (player()) return -1; g_wp.guns = 1; g_wp.done = 0; g_wp.t = now_ms(); te_new(); return 0; }
+static int fix_ask(void) { uint64_t c = 0; if (player() || rd(g_base + CAR_PTR, &c, 8) || !c) return -1; g_fixask = 1; g_fixask_t = now_ms(); te_new(); return 0; }
+static void sp_fix(void) { uint32_t c = g_po.repair + 1; if (!sp_put(SP_AT(repair), &c, 4)) { g_po.repair = c; g_fixask = 0; } }
+static struct { int st, pass, res; unsigned t; } g_ri; /* into the nearest vehicle: st 1 asked for, 2 the game is at it; res 1 in it, -1 no */
+static int ride_ask(int pass) { if (g_ri.st) return 0; if (player()) return -1; g_ri.st = 1; g_ri.pass = pass; g_ri.res = 0; g_ri.t = now_ms(); te_new(); return 0; }
+static void sp_ride(void) {
+    unsigned t = now_ms(); uint32_t v, one = 1, z = 0, pass = (uint32_t)g_ri.pass;
+    if (g_ri.st == 1) { if (!sp_put(SP_AT(passenger), &pass, 4) && !sp_put(SP_AT(ride), &one, 4)) { g_ri.st = 2; g_ri.t = t; } else if (t - g_ri.t > 15000) { g_ri.st = 0; g_ri.res = -1; } return; }
+    if (t - g_ri.t < 100 || rd(SP_AT(ride), &v, 4)) return;
+    if (v >= 10) { g_ri.res = v == 10 ? 1 : -1; g_ri.st = 0; } else if (t - g_ri.t > 8000) { sp_put(SP_AT(ride), &z, 4); g_ri.res = -1; g_ri.st = 0; }
+}
+#define KI_AT(f) (g_base + AR_ROOM + AR_MAIL + offsetof(Kisi, f))
+static int ki_ask(uint64_t key, int mode) {
+    uint64_t p; if (g_ki.st) return 0; if (attach() || rd(g_base + AR_PED, &p, 8) || !p || (mode == KI_SELF ? !g_ki.lead[0] && !g_ki.lead[1] : !key)) return -1;
+    g_ki.st = 1; g_ki.pid = g_pid; g_ki.mode = mode; g_ki.key = key; if (mode == KI_WEAR) g_giy.res = 0; else g_ki.res = 0; g_ki.t = now_ms(); te_new(); return 0;
+}
+static void ki_fail(void) { g_ki.st = 0; if (g_ki.mode == KI_WEAR) g_giy.res = KI_FAILED; else g_ki.res = KI_FAILED; }
+static void sp_kisi(void) {
+    unsigned t = now_ms(); Kisi k; uint32_t st = KI_ASKED;
+    if (g_ki.st == 1) {
+        memset(&k, 0, sizeof k); k.mode = (uint32_t)g_ki.mode; k.key = g_ki.key; memcpy(k.lead, g_ki.lead, 16); memcpy(k.mine, g_ki.mine, 16);
+        k.n = g_giy.n; k.noff = g_giy.noff; memcpy(k.set, g_giy.set, sizeof k.set); memcpy(k.off, g_giy.off, sizeof k.off);
+        if (g_ki.mode == KI_WEAR && sp_put(KI_AT(n), &k.n, sizeof k - offsetof(Kisi, n))) { if (t - g_ki.t > 30000) { g_ki.st = 0; g_giy.res = KI_FAILED; } return; }
+        if (!sp_put(KI_AT(key), &k.key, 8) && !sp_put(KI_AT(mode), &k.mode, 4) && !sp_put(KI_AT(lead), k.lead, 32) && !sp_put(KI_AT(state), &st, 4)) { g_ki.st = 2; g_ki.t = now_ms(); }
+        else if (t - g_ki.t > 30000) ki_fail();
+        return;
+    }
+    if (t - g_ki.t < 100 || rd(g_base + AR_ROOM + AR_MAIL, &k, sizeof k)) return;
+    if (k.state < KI_DONE && t - g_ki.t < (k.state == KI_ASKED ? 6000u : 30000u)) return;
+    if (k.state < KI_DONE) { st = 0; sp_put(KI_AT(state), &st, 4); }
+    if (g_ki.mode == KI_WEAR) { g_giy.res = k.state < KI_DONE ? KI_FAILED : (int)k.state; g_ki.st = 0; return; }
+    g_ki.res = k.state < KI_DONE ? KI_FAILED : (int)k.state; g_ki.st = 0; memcpy(g_ki.lead, k.lead, 16); memcpy(g_ki.mine, k.mine, 16);
+    if (k.state == KI_DONE && g_ki.mode != KI_BESIDE) g_ki.now = g_ki.mode == KI_SELF ? 0 : g_ki.key;
+    if (k.state == KI_NOLEAD) { memset(g_ki.lead, 0, 16); memset(g_ki.mine, 0, 16); g_ki.now = 0; }
+}
+static int pol_clear(void) { /* as a script does it; 0 done */
+    uint32_t c, d = 0; if (g_rm.st != 2 || g_rm.pid != g_pid || g_rm.blob) return -1;
+    c = g_po.clear + 1; if (sp_put(SP_AT(clear), &c, 4)) return -1;
+    g_po.clear = c; for (int i = 0; i < 20; i++) { usleep(30000); if (!rd(SP_AT(cleared), &d, 4) && d == c) return 0; }
+    return -1;
+}
+static int g_polask; static unsigned g_polask_t; /* the button was pressed before the piece was there */
+static void sp_cannot(void) { /* the piece is not there and will not be for a while */
+    if (g_mk.st == 1 || g_mk.st == 2) { g_mk.st = 4; g_mk.why = g_rm.why; }
+    if (g_te.st) te_end(2);
+    if (g_wp.guns) { g_wp.guns = 0; g_wp.done = -1; }
+    if (g_ri.st) { g_ri.st = 0; g_ri.res = -1; }
+    if (g_ki.st) ki_fail();
+    g_fixask = 0;
+}
+static void sp_step(void) {
+    unsigned t = now_ms(); int r, need; uint64_t v;
+    if (g_rm.pid != g_pid) { int car = g_mk.st == 1; memset(&g_rm, 0, sizeof g_rm); g_rm.pid = g_pid; g_po.want = 0; g_po.on = 0; if (!car) g_mk.st = 0; if (g_ki.pid != g_pid) memset(&g_ki, 0, sizeof g_ki); g_te.st = g_wp.guns = g_fixask = g_ri.st = 0; if (g_go.phase == 3) g_go.phase = 0; if (!g_pid) return; }
+    if (!g_pid || !g_base) return;
+    if (g_polask && t - g_polask_t > 20000) g_polask = 0;
+    if (g_fixask && t - g_fixask_t > 20000) g_fixask = 0;
+    need = g_mk.st == 1 || g_mk.st == 2 || g_te.st || g_wp.guns || g_fixask || g_ri.st || on_wanted || on_car || on_god || g_po.on || g_polask || g_ki.st;
+    if (g_rm.st == 2 && !g_rm.blob && g_ki.st) need = g_mk.st == 2 || g_te.st == 2 || g_wp.guns == 2 || g_ri.st == 2 || g_po.on || g_po.want; /* what is under way is finished first */
+    if (g_rm.st == 2 && g_rm.blob) need = g_ki.st;
+    if (g_rm.st == 0) {
+        if (!need) { static unsigned look; if (t - look < 5000) return; look = t; if (rd(g_base + AR_SLOT, &v, 8) || v != g_base + AR_ROOM) return; g_rm.why = 0; }
+        if (g_rm.why && t - g_rm.bad < 30000) { sp_cannot(); return; }
+        if (!g_ki.st && player()) { if (g_mk.st == 1 && t - g_mk.t0 > 15000) { g_mk.st = 4; g_mk.why = SP_PAUSED; } if (g_te.st && t - g_te.t0 > 15000) te_end(1); return; }
+        g_rm.st = 1; g_rm.t0 = t; g_rm.t = t - 1000; g_rm.why = g_rm.asked = 0; g_rm.blob = g_ki.st != 0;
+    }
+    if (g_rm.st == 1) {
+        if (t - g_rm.t < 700) return;
+        g_rm.t = t; if ((r = sp_in()) < 0) { if (t - g_rm.t0 < 15000) return; r = SP_NO; }
+        if (r) { if (r == SP_NO) sp_off(); g_rm.why = r; g_rm.bad = now_ms(); g_rm.st = 0; g_polask = 0; sp_cannot(); return; }
+        g_rm.st = 2; g_rm.t = now_ms(); return;
+    }
+    if (g_rm.st == 2) {
+        if (t - g_rm.t >= 1000) { g_rm.t = t; if (!rd(g_base + AR_SLOT, &v, 8) && v != g_base + AR_ROOM) { g_rm.st = 0; g_rm.why = SP_OTHER; g_rm.bad = t; g_po.want = 0; g_po.on = 0; sp_cannot(); return; } }
+        if (g_rm.blob) { if (g_ki.st) sp_kisi(); if (!need) { sp_off(); g_rm.st = 3; g_rm.t = g_rm.t0 = now_ms(); } return; }
+        if (g_mk.st == 2 || (g_mk.st == 1 && !g_ki.st)) sp_car();
+        if (g_te.st == 2 || (g_te.st && !g_ki.st)) sp_go();
+        if (g_wp.guns == 2 || (g_wp.guns && !g_ki.st)) sp_guns();
+        if (g_ri.st == 2 || (g_ri.st && !g_ki.st)) sp_ride();
+        if (g_fixask && !g_ki.st) sp_fix();
+        sp_pol(); if (g_polask && !g_ki.st) { g_polask = 0; pol_clear(); }
+        if (!need) { sp_off(); g_rm.st = 3; g_rm.t = g_rm.t0 = now_ms(); }
+        return;
+    }
+    if (t - g_rm.t < 400) return;
+    g_rm.t = t; if (sp_off() && t - g_rm.t0 < 30000) return; /* a thread may still have been on its way through */
+    sp_clean(); g_rm.st = 0;
+}
+static void sp_end(void) { /* at once: the trainer goes away */
+    uint32_t z = 0, go;
+    if (g_rm.pid == g_pid && g_rm.st >= 2) {
+        if (g_rm.blob) { if (g_ki.st == 2) for (int i = 0; i < 100 && !rd(KI_AT(state), &go, 4) && go && go < KI_DONE; i++) usleep(50000); }
+        else if (g_rm.st == 2 && (g_po.want || g_po.on) && !sp_put(SP_AT(want), &z, 4)) for (int i = 0; i < 60; i++) { usleep(30000); if (sp_idle()) break; }
+        if (!g_rm.blob && g_rm.st == 2 && g_te.st == 2) for (int i = 0; i < 100 && !rd(SP_AT(go), &go, 4) && go && go < 10; i++) usleep(30000); /* not while he hangs in the air */
+        for (int i = 0; i < 5 && sp_off(); i++) usleep(50000);
+        usleep(400000); sp_clean();
+    }
+    g_rm.st = 0; g_mk.st = 0; g_po.want = 0; g_po.on = 0; g_te.st = g_wp.guns = g_fixask = g_ri.st = g_ki.st = 0; if (g_go.phase == 3) g_go.phase = 0;
+}
+static void call_stop(int res) { if (g_ca.phase) { g_ca.phase = 0; g_ca.res = res; g_ca.want = 0; } }
+static void call_end(void) { sp_end(); call_stop(0); } /* quit and swap */
+static int call_car(uint32_t model) {
+    uint64_t k = key_of(model), all = allkey(model), c = 0;
+    if (!model) { if (g_mk.st) g_mk.st = 0; call_stop(0); return 0; }
+    if (g_ca.phase || !all || player() || world(g_p.ped + 0x70, g_ca.me)) return -1;
+    float me[3]; memcpy(me, g_ca.me, 12); memset(&g_ca, 0, sizeof g_ca); memcpy(g_ca.me, me, 12); g_ca.d = -1.f;
+    g_ca.pid = g_pid; g_ca.want = model; g_ca.key = k; g_ca.pos = PK_FROM; g_ca.t0 = now_ms(); g_ca.phase = 2;
+    rd(g_base + CAR_PTR, &c, 8); sp_begin(all, !k ? 14.f : c ? 10.f : 6.f); return 0; /* the big ones, the boats and what flies need more room */
+}
+static int models_json(char *o, size_t cap) { /* {"k":[the kinds],"m":[[model, name, kind], ...]}: what can be called */
+    size_t l = (size_t)snprintf(o, cap, "{\"k\":["); int w;
+    for (unsigned i = 0; i < sizeof KINDS_TR / sizeof *KINDS_TR; i++) l += (size_t)snprintf(o + l, cap - l, "%s\"%s\"", i ? "," : "", KINDS_TR[i]);
+    l += (size_t)snprintf(o + l, cap - l, "],\"m\":["); size_t first = l;
+    for (unsigned i = 0; i < sizeof ALLK / sizeof *ALLK; i++) for (unsigned j = 0; j < sizeof CARS / sizeof *CARS; j++) if (CARS[j].h == ALLK[i].h) {
+        w = snprintf(o + l, cap - l, "%s[%u,\"%s\",%d]", l > first ? "," : "", ALLK[i].h, CARS[j].n, ALLK[i].c); if (w > 0 && (size_t)w + 3 < cap - l) l += (size_t)w; break;
+    }
+    o[l] = ']'; o[l + 1] = '}'; return (int)l + 2;
+}
+static int undriven(uint32_t h) { for (unsigned i = 0; i < sizeof ALLK / sizeof *ALLK; i++) if (ALLK[i].h == h) return ALLK[i].c >= KIND_TRAILER; return 0; } /* a trailer or a train */
 /* Changing the car: a car is a hundred parts made for its model, so the one being driven cannot become another. Instead one of the wanted
  * model is found or called, and as soon as the player is out the two trade places. The old one waits a little above the other's place
  * until that is free. Not while somebody else sits in it, nor while the player stands where the new one goes. */
@@ -1239,7 +1489,7 @@ static int riding(uint64_t car) { /* is somebody other than the player in it? */
 static int change_try(void) { /* 0 the two are on their way */
     static uint8_t v[VEHS * 0x100]; uint64_t at, car, b, best, old = g_drv.car; float w[3], s[3] = {0, 0, 0}, lon, lat; Br o, n; uint32_t k;
     if (g_drv.model == g_ca.want) return 0; /* in one already */
-    if (g_br.car || g_sw.t0 || g_clip.on || g_go.phase == 1 || cars_in(v, &at, &car)) return -1;
+    if (g_br.car || g_sw.t0 || g_clip.on || g_go.phase & 1 || cars_in(v, &at, &car)) return -1;
     if (car || now_ms() - g_drv.t < CH_OUT) { g_chg.why = 1; return -1; }
     k = old < at ? VEHS : (uint32_t)((old - at) / 0x100);
     if (g_drv.pid != g_pid || k >= VEHS || !car_id(v + k * 0x100, k) || car_model(v + k * 0x100) != g_drv.model || dist2(old, g_p.ped) > 900.f || pose(old, &o)) return bring(g_ca.want); /* the old one is not here any more */
@@ -1260,29 +1510,30 @@ static void sw_step(void) {
     sw_put(g_sw.b, t < 700 ? 1.9f : 0.35f); if (t >= 350 && t < 0x80000000u) sw_put(g_sw.a, 0.35f);
 }
 static int change(uint32_t model) {
-    if (g_drv.pid != g_pid || !g_drv.car || !model || model == g_drv.model) return -1;
-    if (!(g_ca.phase && g_ca.phase < 4 && g_ca.want == model) && call_car(model)) return -1;
+    if (g_drv.pid != g_pid || !g_drv.car || !model || model == g_drv.model || undriven(model)) return -1;
+    if (!(g_ca.phase && g_ca.want == model) && call_car(model)) return -1;
     g_chg.on = g_chg.last = 1; g_chg.why = 0; return 0;
 }
 static void call_step(void) {
     unsigned t = now_ms(), s = t;
-    if (!g_ca.phase || g_ca.phase == 4) g_chg.on = 0;
-    if (!g_ca.phase) return;
-    if (g_ca.pid != g_pid) { memset(&g_ca, 0, sizeof g_ca); g_ca.res = -1; return; } /* the game was closed: its lists went with it */
+    if (!g_ca.phase) { g_chg.on = 0; return; }
+    if (g_ca.pid != g_pid) { memset(&g_ca, 0, sizeof g_ca); g_ca.res = -1; g_mk.st = 0; return; } /* the game was closed: its lists went with it */
+    if (g_ca.phase == 2) {
+        if (g_mk.st != 4) return;
+        g_mk.st = 0; g_ca.t0 = now_ms();
+        if (!g_mk.why) { if (g_chg.on) g_ca.phase = 3; else call_stop(1); return; }
+        if (!g_ca.key || g_mk.why == SP_PAUSED) { call_stop(-1); return; }
+        g_ca.phase = car_near(g_ca.want) ? 3 : 1; return; /* the old way */
+    }
     if (player()) return;
     if (g_ca.phase == 1) { while (g_ca.phase == 1 && now_ms() - s < 40) park_find(); return; }
-    if (g_ca.phase == 2) {
-        for (; g_ca.i < g_ca.n && now_ms() - s < 40; g_ca.i++) park_put(&g_pk[g_ca.i], 1);
-        if (g_ca.i >= g_ca.n) g_ca.phase = 3; /* none here: there may be some further on */
-        return;
-    }
-    if (g_ca.phase == 4) { while (g_ca.phase && now_ms() - s < 40) { call_back(8); if (g_ca.bad) break; } return; }
     if (t - g_ca.t < 300) return;
-    g_ca.t = t; float w[3]; if (!world(g_p.ped + 0x70, w)) { float x = w[0] - g_ca.at[0], y = w[1] - g_ca.at[1]; x = root(x * x + y * y); if (x < 500.f) g_ca.gone += x; memcpy(g_ca.at, w, 12); } /* how far the player has come; a teleport does not count */
+    g_ca.t = t;
     if (!(g_chg.on ? change_try() : bring(g_ca.want))) { call_stop(1); return; }
     int near = car_near(g_ca.want); if (!near) g_ca.seen = 0; /* the player drove away from it: look for another */
     if (near && !g_ca.seen) { g_ca.seen = 1; say(g_chg.on ? "Yeni araban hazır. Dur ve in, yerine gelecek" : "Araban geldi, durunca önüne çıkacak"); }
-    if (t - g_ca.t0 > CALL_MS) call_stop(-1); else if (!g_ca.seen) park_on();
+    if (t - g_ca.t0 > CALL_MS) call_stop(-1); else if (!g_ca.seen && !g_ca.all) { g_ca.pos = PK_FROM; g_ca.all = 1; g_ca.phase = 1; } /* there was one near, so nobody has looked yet */
+    else if (!g_ca.seen) { float w[3]; if (!world(g_p.ped + 0x70, w)) park_miss(w); }
 }
 /* Car power. Component 0x17 holds the car's card: a list of settings records (+0x28, +0x24 how many), the model's own ones (+0x58, its list
  * at +0x18) or, for what a shop has changed, copies made for the car. Compared on an Itali RSX before and after the shop, all that it
@@ -1895,59 +2146,68 @@ static int pic_set(int want) { /* which of them are wanted; 0 takes the effect o
     g_pic = want; if (want && now == -1) pic_slot(g_picn);
     return 0;
 }
-/* The dark corners come from the game's own effects (some 340 of them; driving slowly uses no. 3550), and those are laid on after the one
- * above, so their strength (setting 746) is set to 0 where it is kept, and put back when switched off. 0 is what the game has on foot.
- * 747 and 748 are the size of the bright part: never touch them, with 0 only a small oval in the middle is left. */
-#define VIG_ID 746u
-static struct { uint64_t a; float v; } g_vig[1024]; static int g_nvig, on_vig;
+/* The game lays effects of its own over the one above, by place, speed and mission: some 170 of them darken the corners (setting 746),
+ * 26 blur the distance and 109 bring the flares back. So the same settings are changed in all of them, where they are kept, and put back
+ * when switched off. 747 and 748 are the size of the bright part: never touch them, with 0 only a small oval in the middle is left. */
+enum { P_VIG = 1 };
+static const struct { int bit; uint32_t id; float v; } FXT[] = {{P_VIG, 746, 0.f}, {P_DOF, 672, 1000.f}, {P_DOF, 673, 1.f}, {P_FLARE, 833, 0.f}};
+typedef struct { uint64_t a; float v; uint32_t k; } FxRow; /* where, what the game has there, which of FXT */
+static FxRow g_fxr[1024]; static int g_nfx, g_fxon, on_vig;
 /* What was there is also kept in a file, for a trainer started later in the same run of the game: if this one could not clean up,
- * the next one finds only zeros. */
+ * the next one finds only its own values. */
 #define VIG_FILE "/data/gta6-trainer-vig.bin"
 typedef struct { uint32_t magic, pid; uint64_t base, n; } VigHead;
-static void vig_save(void) {
-    if (!g_nvig) { unlink(VIG_FILE); return; }
-    VigHead h = {0x31474956, (uint32_t)g_pid, g_base, (uint64_t)g_nvig}; int fd = open(VIG_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd < 0) return;
-    size_t z = (size_t)g_nvig * sizeof g_vig[0]; int bad = write(fd, &h, sizeof h) != (ssize_t)sizeof h || write(fd, g_vig, z) != (ssize_t)z; close(fd); if (bad) unlink(VIG_FILE);
+static void fx_save(void) {
+    VigHead h = {0x32474956, (uint32_t)g_pid, g_base, (uint64_t)g_nfx}; int fd = open(VIG_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd < 0) return;
+    size_t z = (size_t)g_nfx * sizeof g_fxr[0]; int bad = write(fd, &h, sizeof h) != (ssize_t)sizeof h || write(fd, g_fxr, z) != (ssize_t)z; close(fd); if (bad) unlink(VIG_FILE);
 }
-static void vig_load(void) {
-    VigHead h; int fd = open(VIG_FILE, O_RDONLY), n = 0; g_nvig = 0; if (fd < 0) return;
-    if (read(fd, &h, sizeof h) == (ssize_t)sizeof h && h.magic == 0x31474956 && h.pid == (uint32_t)g_pid && h.base == g_base && h.n <= 1024 && read(fd, g_vig, h.n * sizeof g_vig[0]) == (ssize_t)(h.n * sizeof g_vig[0])) n = (int)h.n;
+static int fx_same(float a, float b) { return !memcmp(&a, &b, 4); }
+static void fx_load(void) {
+    VigHead h; int fd = open(VIG_FILE, O_RDONLY), n = 0; g_nfx = 0; g_fxon = 0; if (fd < 0) return;
+    if (read(fd, &h, sizeof h) == (ssize_t)sizeof h && h.magic == 0x32474956 && h.pid == (uint32_t)g_pid && h.base == g_base && h.n <= 1024 && read(fd, g_fxr, h.n * sizeof g_fxr[0]) == (ssize_t)(h.n * sizeof g_fxr[0])) n = (int)h.n;
     close(fd);
-    for (int i = 0; i < n; i++) { /* only the ones that are still a vignette and still 0 */
-        uint64_t q; uint32_t w[2]; q = g_vig[i].a; if (q < 4 || !heap(q - 4, 8) || rd(q - 4, w, 8) || w[0] != VIG_ID || w[1] || !(g_vig[i].v > 0.f && g_vig[i].v <= 100.f)) continue;
-        g_vig[g_nvig++] = g_vig[i];
+    for (int i = 0; i < n; i++) { /* only the ones that still are that setting, with the game's value or ours */
+        FxRow q = g_fxr[i]; uint32_t w[2]; float v; if (q.k > 3 || q.a < 4 || !heap(q.a - 4, 8) || rd(q.a - 4, w, 8) || w[0] != FXT[q.k].id || !(q.v > -1e6f && q.v < 1e6f)) continue;
+        memcpy(&v, &w[1], 4); if (fx_same(v, q.v) || fx_same(v, FXT[q.k].v)) g_fxr[g_nfx++] = q;
     }
+    if (g_nfx) g_fxon = -1; /* some of them may be in */
 }
-static int vig_set(int on) {
-    static uint64_t base, l[8192]; static uint32_t e[512 * 3]; uint64_t a, o[2]; uint16_t n; int r = 0; const float none = 0.f; static int again;
-    if (player()) return -1; if (base != g_base) { base = g_base; again = 0; vig_load(); }
-    if (!on) { /* the ones that are refused stay in the list for the next try */
-        float v; int had = g_nvig, left = 0;
-        for (int i = 0; i < had; i++) if (!rd(g_vig[i].a, &v, 4) && !memcmp(&v, &none, 4) && wr(g_vig[i].a, &g_vig[i].v, 4)) g_vig[left++] = g_vig[i];
-        g_nvig = left; if (had) vig_save(); return left ? -1 : 0;
-    }
-    if (g_nvig && !again) return 0; if (g_picn < 0) pic_find(); /* the one that is refilled above is not touched here */
-    if (!g_nvig) { if (rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
+static int fx_find(void) {
+    static uint64_t l[8192]; static uint32_t e[512 * 3]; uint64_t a, o[2]; uint16_t n; g_nfx = 0; if (g_picn < 0) pic_find(); /* the one that is refilled above is not touched here */
+    if (rd(g_base + VA_TCLIST, &a, 8) || rd(g_base + VA_TCLIST + 8, &n, 2) || n < 100 || n > 8192 || !heap(a, n * 8ull) || rd(a, l, n * 8ull)) return -1;
     for (int i = 0; i < n; i++) {
         if (i == g_picn || !heap(l[i], 0x60) || rd(l[i], o, 16)) continue;
         uint32_t c = (uint32_t)o[0]; if (!c || c > 512 || !heap(o[1], c * 12) || rd(o[1], e, c * 12)) continue;
-        for (uint32_t k = 0; k < c && g_nvig < 1024; k++) {
-            float v; memcpy(&v, &e[k * 3 + 1], 4); if (e[k * 3] != VIG_ID || !(v > 0.f && v <= 100.f)) continue;
-            g_vig[g_nvig].a = o[1] + k * 12 + 4; g_vig[g_nvig++].v = v;
+        for (uint32_t k = 0; k < c; k++) for (uint32_t t = 0; t < 4 && g_nfx < 1024; t++) {
+            float v; memcpy(&v, &e[k * 3 + 1], 4); if (e[k * 3] != FXT[t].id || fx_same(v, FXT[t].v) || !(v > -1e6f && v < 1e6f)) continue;
+            g_fxr[g_nfx++] = (FxRow){o[1] + k * 12 + 4, v, t};
         }
     }
-    vig_save(); }
-    for (int i = 0; i < g_nvig; i++) { float v; if (!rd(g_vig[i].a, &v, 4) && memcmp(&v, &g_vig[i].v, 4)) continue; if (wr(g_vig[i].a, &none, 4)) r = -1; }
-    again = r != 0; return g_nvig ? r : -1;
+    return g_nfx ? 0 : -1;
 }
-static int vig_sw(int on) { int r = vig_set(on); if (!r) on_vig = on; return r; }
+static int fx_set(int want) { /* the bits that are wanted; the others get the game's value back. -1 not possible now, 1 some were refused: call again */
+    static uint64_t base; static int again; int r = 0;
+    if (player()) return -1; if (base != g_base) { base = g_base; again = 0; fx_load(); }
+    if (want == g_fxon && !again) return 0;
+    if (want && g_fxon == 0) { if (fx_find()) return -1; fx_save(); }
+    for (int i = 0; i < g_nfx; i++) {
+        float v, ours = FXT[g_fxr[i].k].v, to = want & FXT[g_fxr[i].k].bit ? ours : g_fxr[i].v;
+        if (rd(g_fxr[i].a, &v, 4)) { r = 1; continue; }
+        if (fx_same(v, to) || (!fx_same(v, ours) && !fx_same(v, g_fxr[i].v))) continue;
+        if (wr(g_fxr[i].a, &to, 4)) r = 1;
+    }
+    again = r != 0; g_fxon = want || r ? (want ? want : -1) : 0; if (!g_fxon) { g_nfx = 0; unlink(VIG_FILE); }
+    return r;
+}
+static int fx_want(int pic) { return (on_vig ? P_VIG : 0) | pic; }
+static int vig_sw(int on) { int was = on_vig; on_vig = on; if (fx_set(fx_want(on_pic)) >= 0) return 0; on_vig = was; return -1; } /* a row that is refused is tried again from the loop */
 /* the trainer goes away: give the picture back, with more than one try */
 static void pic_end(void) {
     for (int i = 0; i < 40 && pic_set(0); i++) usleep(5000);
-    for (int i = 0; i < 40 && vig_set(0); i++) usleep(5000);
+    for (int i = 0; i < 40 && fx_set(0); i++) usleep(5000);
     on_pic = on_vig = 0;
 }
-static int pic_sw(int bit, int on) { int w = on ? on_pic | bit : on_pic & ~bit, r = pic_set(w); if (!r) on_pic = w; return r; }
+static int pic_sw(int bit, int on) { int w = on ? on_pic | bit : on_pic & ~bit, r = pic_set(w); if (!r) { on_pic = w; fx_set(fx_want(w)); } return r; }
 /* The pursuit that outlives the stars ("heat"): records in the heap, no fixed way to them, so the heap is read through once, a part
  * a tick. +0x00 a count and 1, +0xC0 two counts, +0xD0 the level (six known hashes, 0 = over), +0xD4 always HEAT_NEXT. Setting the
  * level to 0 ends it: ACDevkit/Kerosene research/heat (MIT). */
@@ -2362,7 +2622,10 @@ static void naked_step(void) {
     if (g_nk.ok && g_nk.comp == c && n == g_nk.k) return; /* still cut */
     naked_restore(); naked_apply(); /* clothes changed, or nothing was cut yet */
 }
-static int police(void) { int r = six(); r |= cool(31); scan_start(1); g_watch = 2; g_watch_at = now_ms(); return r < 0 ? -1 : 0; }
+static int police(void) {
+    if (!pol_clear()) return 0;
+    g_polask = 1; g_polask_t = now_ms(); g_rm.why = 0; /* the old way at once, the game's own as soon as the piece is there */
+    int r = six(); r |= cool(31); scan_start(1); g_watch = 2; g_watch_at = now_ms(); return r < 0 ? -1 : 0; }
 static void police_again(void) { uint32_t w[2]; if (g_scan >= 0 || now_ms() - g_watch_at < 20000) return; g_watch_at = now_ms(); g_watch--; if (!player() && g_p.wanted && !rd(g_p.wanted + WANTED, w, 8) && !w[1]) { int k = g_heat; scan_start(1); g_heat = k; } }
 static int cash(int64_t to) {
     int64_t n; if (player() || to < 1 || to > WAL_MAX) return -1;
@@ -2417,6 +2680,8 @@ static void money(void) {
  * closing it writes nothing. When the whole console goes down there is no such file: then it is taken for our fault if a switch was put
  * on less than RISK_MS before ("armed", and the console has been started again since). */
 #define PREF_FILE "/data/gta6-trainer-ayar.bin"
+#define PLACE_FILE "/data/gta6-trainer-yerler.json"
+#define PEOPLE_FILE "/data/gta6-trainer-kisiler.json"
 #define ERR_DIR "/system_data/priv/error/history"
 #define RISK_MS 180000u
 #define GAME_ID "PPSA01547"
@@ -2427,7 +2692,7 @@ static const struct { const char *name; int *v, bit, x; } SW[] = { /* the order 
     {"stamina", &on_stamina, 0, 0}, {"wanted", &on_wanted, 0, 0}, {"profile", &on_profile, 0, 0}, {"freeze", &on_freeze, 0, 0}, {"money", &on_money, 0, 0}, {"season", &on_season, 0, 0},
     {"vig", &on_vig, 0, 0}, {"dof", &on_pic, P_DOF, 0}, {"flare", &on_pic, P_FLARE, 0}, {"mandy", &on_mandy, 0, 1}, {"nitro2", &on_nitro, 0, 2}, {"nitro5", &on_nitro, 0, 5}, {"nitro10", &on_nitro, 0, 10},
     {"relfix", &on_relfix, 0, 0}, {"fuel", &on_fuel, 0, 0}, {"track", &on_track, 0, 0}, {"unlock", &on_unlock, 0, 0},
-    {"power1", &on_power, 0, 1}, {"power2", &on_power, 0, 2}, {"valentina", &on_mandy, 0, 2}};
+    {"power1", &on_power, 0, 1}, {"power2", &on_power, 0, 2}, {"valentina", &on_mandy, 0, 2}, {"alone", &on_alone, 0, 0}};
 #define NSW ((int)(sizeof SW / sizeof SW[0]))
 static int cmd(int fd, const char *c, int *pres, int *pquit);
 static int sw_on(int i) { return SW[i].x ? *SW[i].v && (SW[i].v == &on_nitro ? g_nitx : *SW[i].v) == SW[i].x : SW[i].bit ? !!(*SW[i].v & SW[i].bit) : !!*SW[i].v; }
@@ -2460,26 +2725,30 @@ static void forget(uint32_t why) { /* 1 the game crashed, 2 the console went dow
     pref_save();
 }
 static void armed(int i) { g_pr.last = i; g_pr.armed = 1; g_armt = now_ms(); g_pr.boot = boot_time(); }
-static void remember_cmd(const char *c, int quit) { /* the player pressed something */
-    if (quit) { g_pr.armed = 0; pref_save(); return; }
-    int hit = -1; size_t n = strcspn(c, "/"); if (c[n] != '/') return;
-    for (int i = 0; i < NSW; i++) {
-        if (SW[i].x ? strncmp(c, SW[i].name, 5) : strlen(SW[i].name) != n || strncmp(c, SW[i].name, n)) continue;
-        g_pend &= ~(1u << i); if (!SW[i].x || sw_on(i)) hit = i;
-        if (hit < 0) hit = NSW;
-    }
-    if (hit < 0) return;
-    g_pr.mask = sw_mask() | g_pend; if (hit < NSW && sw_on(hit)) { g_pr.crash = 0; armed(hit); }
-    pref_save();
-}
-static void keep(int on) { g_pr.keep = (uint32_t)on; g_pr.mask = sw_mask() | (on ? g_pend : 0); if (!on) g_pend = 0; pref_save(); }
-static void remember_step(void) {
-    static unsigned last, gone, from, step; static int first = 1, at; unsigned t = now_ms();
-    if (first) {
-        Pref f; int c, fd = open(PREF_FILE, O_RDONLY); first = 0; ssize_t z = fd < 0 ? 0 : read(fd, &f, sizeof f); if (fd >= 0) close(fd);
+static void pref_load(void) { /* once, and before the first request is answered: one that came earlier wrote an empty file over it (seen on 2026-12-28) */
+    unsigned t = now_ms();
+    {
+        Pref f; int c, fd = open(PREF_FILE, O_RDONLY); ssize_t z = fd < 0 ? 0 : read(fd, &f, sizeof f); if (fd >= 0) close(fd);
         if (z == (ssize_t)sizeof f && f.magic == g_pr.magic) { g_pr = g_prsaved = f; for (int i = 0; i < 2; i++) { g_pt[i] = f.prof >> 4 * i & 15; if (g_pt[i] > 4) g_pt[i] = 0; } g_relw = f.prof >> 8 & 15; if (g_relw > 4) g_relw = 0; int64_t b = boot_time() - f.boot; if (f.armed && (b > 60 || b < -60)) forget(2); g_armt = t; }
         else { g_pr.hist = errors(UINT32_MAX, &c); if (g_pr.hist == UINT32_MAX) g_pr.hist = 0; } /* what is there already is not ours */
     }
+}
+static uint32_t waits(void) { return g_pid && g_pid == g_play ? g_pend : g_pr.keep ? g_pr.mask : 0; } /* what is still to come back: before the game was looked at, all that is in the file */
+static void remember_cmd(const char *c, int quit) { /* the player pressed something */
+    if (quit) { g_pr.armed = 0; pref_save(); return; }
+    int hit = -1; uint32_t mine_ = 0; size_t n = strcspn(c, "/"); if (c[n] != '/') return;
+    for (int i = 0; i < NSW; i++) {
+        if (SW[i].x ? strncmp(c, SW[i].name, 5) : strlen(SW[i].name) != n || strncmp(c, SW[i].name, n)) continue;
+        g_pend &= ~(1u << i); mine_ |= 1u << i; if (!SW[i].x || sw_on(i)) hit = i;
+        if (hit < 0) hit = NSW;
+    }
+    if (hit < 0) return;
+    g_pr.mask = sw_mask() | (waits() & ~mine_); if (hit < NSW && sw_on(hit)) { g_pr.crash = 0; armed(hit); }
+    pref_save();
+}
+static void keep(int on) { uint32_t w = waits(); g_pr.keep = (uint32_t)on; g_pr.mask = sw_mask() | (on ? w : 0); if (!on) g_pend = 0; pref_save(); }
+static void remember_step(void) {
+    static unsigned last, gone, from, step; static int at; unsigned t = now_ms();
     int here = g_play && !kill(g_play, 0); if (here && last && t - last < 1000) return;
     if (g_play && !here) { /* closed or crashed; the file comes a moment later */
         if (!gone) gone = t ? t : 1;
@@ -2512,10 +2781,11 @@ static void tick(void) { unsigned s0 = now_ms();
     if (on_health) heal(); SLOW(3);
     if (on_stamina) stamina(1); SLOW(4);
     if (on_focus) focus(1); SLOW(5);
-    if (on_car) { guard(1); if (!g_carflag) car(1); } SLOW(6);
+    if (on_car && !care_live()) { guard(1); if (!g_carflag) car(1); } SLOW(6);
     if (on_ammo) ammo(1); SLOW(7);
     if (on_carry) carry(1); SLOW(8);
-    if (on_law || on_wanted) law(); SLOW(9);
+    sp_step(); if (on_law || (on_wanted && !pol_live())) law();
+    SLOW(9);
     if (on_flip) flip(); SLOW(10);
     if (on_nitro) nitro_step(); SLOW(11);
     if (on_fuel) { static unsigned last; unsigned t = now_ms(); if (t - last >= 500) { last = t; fuel(1); } } SLOW(12);
@@ -2529,12 +2799,12 @@ static void tick(void) { unsigned s0 = now_ms();
     if (g_ca.phase) call_step(); SLOW(20);
     if (on_relfix) { static unsigned last; unsigned t = now_ms(); if (t - last >= 1000) { last = t; rel_hold(); } } SLOW(21);
     if (g_look) { uint64_t car = 0; if (rd(g_base + CAR_PTR, &car, 8) || car != g_lookcar) look_off(); } SLOW(22);
-    if (on_wanted) { no_wanted(); search_off(); } SLOW(23);
+    if (on_wanted && !pol_live()) { no_wanted(); search_off(); } SLOW(23);
     if (on_profile) { static unsigned last; unsigned t = now_ms(); if (t - last >= 500) { last = t; profile(1); } } SLOW(24);
     if (on_freeze) freeze(1); SLOW(25);
     if (on_season) season(1); SLOW(26);
-    if (on_pic) { static unsigned last; unsigned t = now_ms(); if (t - last >= 250) { last = t; pic_set(on_pic); } } SLOW(27);
-    if (on_vig) { static unsigned last; unsigned t = now_ms(); if (t - last >= 2000) { last = t; vig_set(1); } } SLOW(28); /* only does something after the game was started again */
+    if (on_pic) { static unsigned last; unsigned t = now_ms(); if (t - last >= 30) { last = t; pic_set(on_pic); } } SLOW(27);
+    if (on_vig || on_pic || g_fxon) { static unsigned last; unsigned t = now_ms(); if (t - last >= 1000) { last = t; fx_set(fx_want(on_pic)); } } SLOW(28); /* only does something after the game was started again */
     if (on_money) money(); SLOW(29);
     mandy_step(); SLOW(30);
     naked_step(); SLOW(31);
@@ -2562,6 +2832,7 @@ static uint32_t kom_place(int w, const uint32_t part[2]) { /* where on the body 
 }
 #include "kombin.h"
 #include "dolap.h"
+#include "giy.h"
 static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answered already, -1 no such command */
     int res = 0, quit = 0;
     if (!strncmp(c, "god/1 ", 6)) { res = god(1); on_god = res >= 0; if (on_god) res |= tank(1); }
@@ -2576,8 +2847,18 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "law/0 ", 6)) on_law = 0;
     else if (!strncmp(c, "tp/", 3)) res = tp_test(c + 3);
     else if (!strncmp(c, "spot ", 5)) { res = here(g_spot); g_spotok = !res; }
-    else if (!strncmp(c, "spotgo ", 7)) res = g_spotok ? go_to(g_spot) : -1;
+    else if (!strncmp(c, "spotgo ", 7)) res = g_spotok ? go_me(g_spot, 1, 1e9f) : -1;
     else if (!strncmp(c, "mark ", 5)) res = go_mark();
+    else if (!strncmp(c, "alone/", 6)) on_alone = c[6] == '1';
+    else if (!strncmp(c, "goal ", 5)) res = go_goal();
+    else if (!strncmp(c, "ahead ", 6)) res = go_ahead();
+    else if (!strncmp(c, "ride/", 5)) res = ride_ask(c[5] == '1');
+    else if (!strncmp(c, "place/", 6)) res = go_place(c + 6);
+    else if (!strncmp(c, "be/", 3)) res = ki_ask(strtoull(c + 3, NULL, 16), KI_BE);
+    else if (!strncmp(c, "beside/", 7)) res = ki_ask(strtoull(c + 7, NULL, 16), KI_BESIDE);
+    else if (!strncmp(c, "self ", 5)) res = ki_ask(0, KI_SELF);
+    else if (!strncmp(c, "guns ", 5)) res = guns_ask();
+    else if (!strncmp(c, "repair ", 7)) res = fix_ask();
     else if (!strncmp(c, "clip/key/", 9)) { g_clip.keys = (unsigned)atoi(c + 9) & 63; g_clip.key_t = now_ms(); reply(fd, "application/json", "{}", 2); return 1; }
     else if (!strncmp(c, "clip/1 ", 7)) res = clip_on();
     else if (!strncmp(c, "clip/0 ", 7)) res = clip_off();
@@ -2588,7 +2869,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "rollo ", 6)) { if (on_flip && !g_testcar && (g_testcar = still_car())) g_testroll = 1; } /* the same on an empty vehicle */
     else if (!strncmp(c, "flip/1 ", 7)) on_flip = 1;
     else if (!strncmp(c, "flip/0 ", 7)) on_flip = 0;
-    else if (!strncmp(c, "car/1 ", 6)) { on_car = 1; guard(1); res = car(1); }
+    else if (!strncmp(c, "car/1 ", 6)) { on_car = 1; g_rm.why = 0; guard(1); res = car(1); }
     else if (!strncmp(c, "car/0 ", 6)) { on_car = 0; guard(0); guard_sweep(); }
     else if (!strncmp(c, "focus/1 ", 8)) { on_focus = 1; res = focus(1); }
     else if (!strncmp(c, "focus/0 ", 8)) { on_focus = 0; res = focus(0); }
@@ -2603,7 +2884,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "cool/8 ", 7)) res = cool(8);
     else if (!strncmp(c, "cool/16 ", 8)) res = cool(16);
     else if (!strncmp(c, "cool/31 ", 8)) res = cool(31);
-    else if (!strncmp(c, "wanted/1 ", 9)) { on_wanted = 1; res = no_wanted(); }
+    else if (!strncmp(c, "wanted/1 ", 9)) { on_wanted = 1; g_rm.why = 0; res = no_wanted(); }
     else if (!strncmp(c, "wanted/0 ", 9)) on_wanted = 0;
     else if (!strncmp(c, "profile/1 ", 10)) { res = profile(1); on_profile = res >= 0; }
     else if (!strncmp(c, "profile/0 ", 10)) on_profile = 0;
@@ -2621,6 +2902,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
         char *e; unsigned long k = strtoul(c + 4, &e, 10); res = -1; g_oerr = 0;
         if (e != c + 4 && *e == '/' && (e[1] == '0' || e[1] == '1') && e[2] == ' ') res = k == 90 || k == 91 ? out_all((int)k - 90, e[1] - '0') : k < NO ? outfit((int)k, e[1] - '0') : -1;
     }
+    else if (!strncmp(c, "kom/wear/", 9)) res = giy_cmd(c + 9);
     else if (!strncmp(c, "kom/", 4)) res = kom_cmd(c + 4);
     else if (!strncmp(c, "door/", 5)) { /* what the character leaves home in: one of the outfits, 90 Jason's everyday clothes, 91 Lucia's */
         char *e; unsigned long k = strtoul(c + 5, &e, 10); res = e == c + 5 || *e != ' ' ? -1 : k == 90 || k == 91 ? door(-1, (int)k - 90) : k < NO ? door((int)k, 0) : -1;
@@ -2642,6 +2924,7 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else if (!strncmp(c, "unlock/1 ", 9)) { on_unlock = 1; unlock(2); }
     else if (!strncmp(c, "unlock/0 ", 9)) on_unlock = 0;
     else if (!strncmp(c, "bring/", 6)) res = bring((uint32_t)strtoul(c + 6, NULL, 10));
+    else if (!strncmp(c, "callgo/1 ", 9)) res = park_go();
     else if (!strncmp(c, "call/", 5)) { uint32_t m = (uint32_t)strtoul(c + 5, NULL, 10); res = call_car(m); if (!res && m) g_chg.on = g_chg.last = 0; }
     else if (!strncmp(c, "change/", 7)) res = change((uint32_t)strtoul(c + 7, NULL, 10));
     else if (!strncmp(c, "play/", 5)) res = want_song((uint32_t)strtoul(c + 5, NULL, 10));
@@ -2677,6 +2960,14 @@ static int cmd(int fd, const char *c, int *pres, int *pquit) { /* 0 done, 1 answ
     else return -1;
     *pres = res; *pquit = quit; return 0;
 }
+static int list_in(int fd, const char *q, size_t n, const char *file) { /* POST /api/places, /api/people: a list, kept on the console; 0 kept */
+    char tmp[80]; const char *b = strstr(q, "\r\n\r\n"), *z = strstr(q, "Content-Length: "); size_t want, have; int d, bad; static char l[400000];
+    if (!b || !z || z > b || !strstr(q, "X-Trainer: 1\r\n") || (want = strtoul(z + 16, NULL, 10)) < 2 || want >= sizeof l) return -1;
+    b += 4; have = n - (size_t)(b - q); if (have > want) return -1; memcpy(l, b, have);
+    while (have < want) { ssize_t k = recv(fd, l + have, want - have, 0); if (k <= 0) return -1; have += (size_t)k; }
+    if (l[0] != '[' || l[want - 1] != ']' || snprintf(tmp, sizeof tmp, "%s.yeni", file) >= (int)sizeof tmp || (d = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return -1;
+    bad = write(d, l, want) != (ssize_t)want; bad |= close(d); if (bad || rename(tmp, file)) { unlink(tmp); return -1; } return 0;
+}
 static char g_req[24];
 static int serve(int fd) {
     char q[2048], out[4096], lg[700]; size_t n = 0; int quit = 0, res = 0;
@@ -2690,7 +2981,12 @@ static int serve(int fd) {
     if (!strncmp(q, "GET /api/kombin ", 16)) { static char l[24000]; player(); reply(fd, "application/json; charset=utf-8", l, (size_t)kom_json(l, sizeof l)); return 0; }
     if (!strncmp(q, "GET /api/giysiler ", 18)) { reply(fd, "application/json; charset=utf-8", GIYSI, sizeof GIYSI - 1); return 0; }
     if (!strncmp(q, "GET /api/dolap/", 15) && (q[15] == '0' || q[15] == '1') && q[16] == ' ') { static char l[24000]; reply(fd, "application/json; charset=utf-8", l, (size_t)dolap_json(q[15] - '0', l, sizeof l)); return 0; }
-    if (!strncmp(q, "GET /api/models ", 16)) { static char l[12000]; reply(fd, "application/json; charset=utf-8", l, (size_t)models_json(l, sizeof l)); return 0; }
+    if (!strncmp(q, "POST /api/places ", 17) || !strncmp(q, "POST /api/people ", 17)) { int r = list_in(fd, q, n, q[11] == 'l' ? PLACE_FILE : PEOPLE_FILE); reply(fd, "application/json; charset=utf-8", r ? "{\"res\":-1}" : "{\"res\":0}", r ? 10 : 9); return 0; }
+    if (!strncmp(q, "GET /api/places ", 16) || !strncmp(q, "GET /api/people ", 16)) { /* the list is not part of the trainer: it is there or not */
+        static char l[400000]; int d = open(q[10] == 'l' ? PLACE_FILE : PEOPLE_FILE, O_RDONLY); ssize_t n = d < 0 ? 0 : read(d, l, sizeof l); if (d >= 0) close(d);
+        if (n < 2 || n == (ssize_t)sizeof l) { memcpy(l, "[]", 2); n = 2; } reply(fd, "application/json; charset=utf-8", l, (size_t)n); return 0;
+    }
+    if (!strncmp(q, "GET /api/models ", 16)) { static char l[24000]; reply(fd, "application/json; charset=utf-8", l, (size_t)models_json(l, sizeof l)); return 0; }
     if (!strncmp(q, "GET /api/copies ", 16)) { int m = 0; for (int i = 0; i < g_ncp && m < 3300; i++) m += snprintf(out + m, sizeof out - (size_t)m, "%d %x+%x+%x %d %llx\n", i, g_cp[i].k, g_cp[i].a, g_cp[i].b, g_cp[i].loc, (unsigned long long)g_cp[i].at); reply(fd, "text/plain", out, (size_t)m); return 0; }
     if (!strncmp(q, "POST /api/", 10)) {
         if (!strstr(q, "\r\nX-Trainer: 1\r\n") && !strstr(q, "\r\nx-trainer: 1\r\n")) return 0;
@@ -2713,8 +3009,8 @@ static int serve(int fd) {
         ll += snprintf(lg + ll, sizeof lg - (size_t)ll, "%s[%u,%u,%.1f,%.1f]", ll ? "," : "", g_log[i % 12].ms, g_log[i % 12].who, (double)g_log[i % 12].a, (double)g_log[i % 12].b);
     uint64_t nc; float nit; int nb; nitro_at(&nc, &nit, &nb);
     bank_see();
-    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"pt\":[%d,%d],\"rel\":[%d,%d,%d,%d,%d],\"relfix\":%d,\"relw\":%d,\"fuel\":%d,\"tank\":%.3f,\"fills\":%u,\"track\":%d,\"trk\":%d,\"trkoff\":%d,\"unlock\":%d,\"locked\":%d,\"opened\":%u,\"call\":[%d,%d,%u,%d,%u,%d],\"power\":[%d,%d],\"radio\":%d,\"next\":%d,\"want\":%d,\"wtry\":%d,\"wres\":%d,\"station\":%d,\"lst\":%d,\"nitfit\":%d,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"bank\":[%lld,%lld],\"chg\":[%d,%d,%d,%d],\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"robe\":%d,\"out\":[%d,%d,%d,%d],\"door\":[%d,%d],\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"room\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"valentina\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"dent\":%.4f,\"keep\":%u,\"pend\":%d,\"crash\":%u,\"last\":\"%s\",\"armed\":%u,\"hist\":%u,\"now\":%u,\"log\":[%s]}",
-                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, g_pt[0], g_pt[1], rel.points, rel.grade, rel.low, rel.high, rel.lock, on_relfix, g_relw, on_fuel, (double)g_tank, g_fills, on_track, g_trk, g_trkoff, on_unlock, g_lockn, g_opened, g_ca.again && g_ca.phase && g_ca.phase < 3 ? 3 : g_ca.phase, g_ca.res, g_ca.want, g_ca.seen, g_ca.n, (int)g_ca.gone, on_power, g_pwok, g_radio, g_nextn > 0, (int)g_want, g_wtry, g_wres, station(), g_lst, nitro_fit(0), on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), (long long)g_bank, (long long)g_bankmax, g_chg.on, g_chg.last, g_chg.why, g_drv.pid == g_pid && g_drv.car != 0, on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, on_naked ? 7 : g_robe, g_out, g_ofree[0], g_ofree[1], g_out < 0 && g_wardat ? 4 : g_oerr, g_out < 0 ? -2 : g_door[0], g_out < 0 ? -2 : g_door[1], g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_room, g_head, g_ready, g_nwalk, g_mandy == 1, g_mandy == 2, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
+    int l = snprintf(out, sizeof out, "{\"msg\":\"%s\",\"pid\":%d,\"ready\":%d,\"res\":%d,\"god\":%d,\"god_live\":%d,\"health\":%d,\"hp\":%.1f,\"hp_max\":%.1f,\"hp2\":%.1f,\"hp2_max\":%.1f,\"hits\":[%u,%u],\"low\":[%.1f,%.1f],\"inv\":[%d,%d],\"ammo\":%d,\"ammo_live\":%d,\"carry\":%d,\"cap\":%d,\"guard\":%d,\"lost\":%u,\"kept\":%u,\"lent\":%u,\"lentbad\":%u,\"donors\":%u,\"law\":%d,\"laws\":%d,\"lawlive\":%d,\"rolls\":%d,\"testup\":%.2f,\"solv\":%d,\"look\":%d,\"flip\":%d,\"flips\":%u,\"flipok\":%u,\"upz\":%.2f,\"car_flag\":%d,\"car\":%d,\"in_car\":%d,\"car_rec\":%d,\"dmg\":[%.4f,%.4f,%.4f],\"peak\":[%.4f,%.4f,%.4f],\"fixes\":%u,\"focus\":%d,\"fo\":%.1f,\"fo_max\":%.1f,\"stamina\":%d,\"st\":%.1f,\"st_max\":%.1f,\"wanted\":%d,\"stars\":%u,\"points\":%u,\"writes\":%u,\"fail\":%u,\"rc\":%d,\"profile\":%d,\"score\":[%.2f,%.2f],\"tstate\":[%d,%d],\"profiles\":%u,\"pt\":[%d,%d],\"rel\":[%d,%d,%d,%d,%d],\"relfix\":%d,\"relw\":%d,\"fuel\":%d,\"tank\":%.3f,\"fills\":%u,\"track\":%d,\"trk\":%d,\"trkoff\":%d,\"unlock\":%d,\"locked\":%d,\"opened\":%u,\"call\":[%d,%d,%u,%d,%u,%d],\"made\":[%d,%d],\"guns\":[%d,%d,%u],\"power\":[%d,%d],\"radio\":%d,\"next\":%d,\"want\":%d,\"wtry\":%d,\"wres\":%d,\"station\":%d,\"lst\":%d,\"nitfit\":%d,\"freeze\":%d,\"clock\":[%d,%d],\"scan\":%d,\"heat\":%d,\"cash\":%lld,\"bank\":[%lld,%lld],\"chg\":[%d,%d,%d,%d],\"money\":%d,\"walfix\":%u,\"go\":[%d,%d,%d,%d],\"goal\":%d,\"alone\":%d,\"ride\":[%d,%d],\"wear\":[%d,%d],\"who\":[%d,%d,%d,\"%016llx\"],\"spot\":%d,\"back\":%d,\"mark\":%d,\"empty\":%d,\"fill\":%d,\"robe\":%d,\"out\":[%d,%d,%d,%d],\"door\":[%d,%d],\"worn\":%d,\"clip\":%d,\"season\":%d,\"season_now\":%d,\"vig\":%d,\"dof\":%d,\"flare\":%d,\"pic_now\":[%.2f,%.1f,%.2f],\"mix\":%d,\"room\":%d,\"head\":%d,\"near\":%d,\"walk\":%d,\"mandy\":%d,\"valentina\":%d,\"naked\":%d,\"nitro\":%d,\"nitro2\":%d,\"nitro5\":%d,\"nitro10\":%d,\"nitro_x\":%d,\"nitro_now\":%.3f,\"nitro_back\":%.3f,\"dent\":%.4f,\"keep\":%u,\"pend\":%d,\"crash\":%u,\"last\":\"%s\",\"armed\":%u,\"hist\":%u,\"now\":%u,\"log\":[%s]}",
+                     g_msg, (int)g_pid, g_p.flags != 0, res, on_god, dflag_on(&g_p), on_health, (double)h.cur, (double)h.max, (double)h2.cur, (double)h2.max, g_hits[0], g_hits[1], (double)g_low[0], (double)g_low[1], dflag_on(&g_p), same_other() && dflag_on(&g_q), on_ammo, (av & 1) && (pv & 8), on_carry, (int)cp[0], ng, g_lost, g_kept, g_lent, g_lentbad, g_donors, on_law, g_laws, g_lawlive, g_rolls, g_testcar ? (double)g_test.upz : 2.0, g_solvok, g_look, on_flip, g_flips, g_flipok, (double)g_upz, g_carflag, on_car, g_car != 0, g_row != 0, (double)g_dmg[0], (double)g_dmg[1], (double)g_dmg[2], (double)g_peak[0], (double)g_peak[1], (double)g_peak[2], g_fix, on_focus, (double)fo[3], (double)fo[0], on_stamina, (double)t.cur, (double)t.max, on_wanted, w[1], w[0], g_writes, g_fail, g_rc, on_profile, (double)g_score[0], (double)g_score[1], (int)g_tstate[0], (int)g_tstate[1], g_profiles, g_pt[0], g_pt[1], rel.points, rel.grade, rel.low, rel.high, rel.lock, on_relfix, g_relw, on_fuel, (double)g_tank, g_fills, on_track, g_trk, g_trkoff, on_unlock, g_lockn, g_opened, g_ca.phase, g_ca.res, g_ca.want, g_ca.seen, g_ca.n, (int)g_ca.d, g_mk.why, pol_live() | care_live() << 1 | god_live() << 2, g_wp.guns, g_wp.done, g_wp.n, on_power, g_pwok, g_radio, g_nextn > 0, (int)g_want, g_wtry, g_wres, station(), g_lst, nitro_fit(0), on_freeze, clock_ok() ? (int)g_clock[4] : -1, (int)g_clock[5], g_scan, g_heat, (long long)(wallet(&wn) ? -1 : wn), (long long)g_bank, (long long)g_bankmax, g_chg.on, g_chg.last, g_chg.why, g_drv.pid == g_pid && g_drv.car != 0, on_money, g_walfix, g_go.quiet ? 0 : g_go.phase, g_go.tries, g_goes, g_goback, goal_there(), on_alone, g_ri.st, g_ri.res, g_ki.mode == KI_WEAR ? g_ki.st : 0, g_giy.res, g_ki.mode == KI_WEAR ? 0 : g_ki.st, g_ki.res, g_ki.pid == g_pid && (g_ki.lead[0] || g_ki.lead[1]), (unsigned long long)g_ki.now, g_spotok, g_lastok, !marker((float[3]){0}), g_empty, g_fill, on_naked ? 7 : g_robe, g_out, g_ofree[0], g_ofree[1], g_out < 0 && g_wardat ? 4 : g_oerr, g_out < 0 ? -2 : g_door[0], g_out < 0 ? -2 : g_door[1], g_worn, g_clip.on, on_season, g_season, on_vig, !!(on_pic & P_DOF), !!(on_pic & P_FLARE), (double)pic_now(746), (double)pic_now(672), (double)pic_now(833), g_mix, g_room, g_head, g_ready, g_nwalk, g_mandy == 1, g_mandy == 2, on_naked, on_nitro, on_nitro && g_nitx == 2, on_nitro && g_nitx == 5, on_nitro && g_nitx == 10, g_nitx, (double)nit, (double)g_nitback, (double)dent(), g_pr.keep, __builtin_popcount(g_pend), g_pr.crash, g_pr.last >= 0 && g_pr.last < NSW ? SW[g_pr.last].name : "", g_pr.armed, g_pr.hist, now_ms(), lg);
     if (l > (int)sizeof out - 1) l = (int)sizeof out - 1;
     reply(fd, "application/json", out, (size_t)l);
     return quit;
@@ -2762,13 +3058,13 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN); stop_old();
     int s = page_open(); if (s < 0) { say("GTA6 Trainer: 6171 portu açılamadı"); return 1; }
     mine();
-    say("GTA6 Trainer hazır\nTelefondan: http://PS5-IP:6171");
+    pref_load(); say("GTA6 Trainer hazır\nTelefondan: http://PS5-IP:6171");
     for (int quit = 0; !quit;) {
         static unsigned seen, tried; unsigned now = now_ms(); int res;
         if (now - seen >= 1000) { seen = now; if (newer()) { cmd(-1, "swap ", &res, &quit); break; } }
         if (now - tried >= 5000) { tried = now; if (page_dead()) { if (s >= 0) close(s); s = page_open(); } }
         struct pollfd p = {s, POLLIN, 0};
-        if (poll(&p, 1, g_ca.phase == 1 || g_ca.phase == 2 ? 0 : g_clip.on || g_br.car || g_sw.t0 ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || on_money || on_mandy || on_naked || on_nitro || on_fuel || on_relfix || on_track || on_unlock || on_power || power_held() || g_nextn || g_want || g_ca.phase || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
+        if (poll(&p, 1, g_ca.phase == 1 ? 0 : g_ca.phase == 2 || g_clip.on || g_br.car || g_sw.t0 ? 3 : on_god || on_stamina || on_health || on_wanted || on_focus || on_car || on_ammo || on_carry || on_flip || on_law || on_profile || on_freeze || on_season || on_pic || g_rm.st || g_polask || g_te.st || g_wp.guns || g_ri.st || g_ki.st || g_fixask || on_money || on_mandy || on_naked || on_nitro || on_fuel || on_relfix || on_track || on_unlock || on_power || power_held() || g_nextn || g_want || g_ca.phase || g_nwalk || g_scan >= 0 || g_watch > 0 || g_tp.on || g_go.phase || g_cpend ? TICK_MS : 2000) > 0) {
             struct sockaddr_in c; socklen_t cl = sizeof c; int fd = accept(s, (struct sockaddr *)&c, &cl);
             if (fd >= 0) { if (allowed(fd, c.sin_addr.s_addr)) { unsigned s0 = now_ms(); quit = serve(fd); slow(100, s0, g_req); } close(fd); }
         }

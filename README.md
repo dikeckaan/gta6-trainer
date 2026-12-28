@@ -302,17 +302,15 @@ CheatRunner listesindeki 33 hile (2026-12-26, TeeKay87/HEN-Cheats-Collection, PP
 - Konuşma istasyonlarında (The Wipe, WKTT) çalışmaz. Birden çok şarkının tek kayıtta olduğu karışımlar listede yok.
 - Oyunda görüldü: Dirty South Classics açıkken Flash FM'in "Blood In Your Eyes"ı bir saniyeden kısa sürede başladı.
 
-## Araba çağır (2026-12-27)
+## Araba çağır (2026-12-28)
 
-Seçilen modeli arar, yakında çıkınca oyuncunun önüne getirir. Çevrede olmayan bir modeli oyuna yarattırması amaçlanmıştı ama bunun olduğu kanıtlanmadı (aşağıda). Listede 148 dört tekerlekli araba var, lüks olanlar (Randy'nin istek listesindeki 21 araba dahil) başta. Oyunda Grotti Itali RSX, Pegassi Tempesta, Piccia Furia ve Ubermacht Rebla GTS ile denendi.
+Seçilen modelin oyunda gerçekten park ettiği en yakın yeri bulur, mesafesini yazar. "Yanına git" arabanı o yerin yakınındaki başka bir park yerine ışınlar; model çıkınca, sen durunca önüne gelir. Listede 148 dört tekerlekli araba var.
 
-- Oyunun haritasında park yerleri listeler halinde durur (başı vt +0xA11EBE0, satırlar +0x30'dan sonra 0x60 arayla: +0 model joaat, +8 adın 64 bit özeti, +0x20 yer). Oyuncu bir yere yaklaşık 325 metre kalınca oyun orada yazan modeli kendisi yaratır; o yer sonradan işaretlenirse geç kalınmış olur.
-- **İşaretlemenin işe yaradığı kanıtlanmadı (2026-12-27 akşamı ölçüldü).** İşaretliyken dolan yaklaşık 155 yere (Thrax ve Rebla çağrıları) istenen araba bir kez bile gelmedi, iki kopyası da işaretli olanlar dahil. Listeler 1500-2400 metrede yükleniyor, oyun uzak görüntüyü 400 metreden önce hazırlıyor; model büyük ihtimalle yüklenirken seçiliyor ve satır sonradan okunmuyor.
-- Çağrı kapalıyken de lüks listesindeki 26 modelin 12'si 400 metre içindeydi; Rebla'lar trainer'ın dokunmadığı 64 satırlık bir listeden çıktı. Yani "gelen" arabalar büyük ihtimalle kendiliğinden oradaydı, trainer yalnız önüne getirdi. Thrax yaklaşık 7 km sürülünce de çıkmadı.
-- Yakındaki 681 arabanın 502'si bu listelerden değil (trafik vb.). 12 satırdan uzun listeler (2537 tane, çoğu 44-64 ayrı model) hiç işaretlenmiyor, denenmedi.
-- Trainer 250-1400 metre uzaktaki yerlere istenen modeli yazar, ilk araba görününce listeleri eski haline çevirir, arabayı oyuncu durunca önüne getirir. Bu yüzden çağırdıktan sonra 300-500 metre sürmek gerekir (Tempesta yaklaşık 400 metrede geldi). Oyuncu 120 metre ilerledikçe yeni yerleri ekler, 1600 metre geride kalanları geri koyar; gelen araba geride bırakılırsa yenisini arar. Sayfa çağrıdan beri kaç metre gidildiğini yazar (`call`ın son sayısı, ışınlanma sayılmaz). Beş dakikada gelmezse vazgeçer.
-- Sahil gibi yerlerde park yerlerinin çoğu bisiklet, scooter ve jet ski içindir, araba konmaz: bir ölçümde 243 yerin 23'ü uygundu.
-- `keys.h`: modellerin 64 bit özetleri. Komut `POST /api/call/<joaat>`, `call/0` vazgeçer, liste `GET /api/models`.
+- Park yerleri bütün harita için bellekte listeler halinde durur (başı vt +0xA11EBE0, +8 satır sayısı, satırlar +0x30'dan sonra 0x60 arayla: +0 model joaat, +8 adın 64 bit özeti, +0x20 yer). Satırların en az yarısı istenen model olan yerler alınır. Bir ölçümde 148 modelin 134'ünün böyle bir yeri vardı, en yakını ortanca 1,5 km ötede; Windsor Drop 3,7 km.
+- Oyuncunun 120-300 metre çevresinde tek model yazan 11 yerin 9'unda o araba duruyordu, 120 metreden yakındaki 13 yerin hiçbirinde yoktu. Yerin tam üstüne değil 110 metre kadar yanına inilmesi bu yüzden.
+- **Eski yöntem çalışmıyordu:** listelere başka model yazmak işe yaramıyor (2026-12-28'de yaklaşık 1700 yer yazılıyken 1846 metre sürüldü, Windsor hiç çıkmadı). Artık oyuna hiçbir şey yazılmaz.
+- Yerin 200 metre yakınında 25 saniyede çıkmazsa orası boş sayılır, sıradakine geçilir. On beş dakikada gelmezse vazgeçer.
+- `keys.h`: modellerin 64 bit özetleri. Komutlar `POST /api/call/<joaat>`, `call/0` vazgeçer, `callgo/1` yanına ışınlar; liste `GET /api/models`. Durumdaki `call`: aşama, sonuç, model, geldi mi, yer sayısı, en yakınına metre. Test: `python3 -I calltest.py`.
 
 ## Araba gücü (2026-12-27)
 

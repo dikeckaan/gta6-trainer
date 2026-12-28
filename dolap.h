@@ -22,7 +22,7 @@ static int dolap_own(int w, uint32_t (*o)[2], int max) { /* {code, kind}; -1 not
 static int dolap_json(int w, char *o, size_t z) {
     static uint32_t own[600][2]; int at[NO], l = 0, ok = !player() && !out_look(at), n = dolap_own(w, own, 600);
 #define DP(...) do { if (l < (int)z) l += snprintf(o + l, z - (size_t)l, __VA_ARGS__); } while (0)
-    DP("{\"ok\":%d,\"who\":%d", ok, w);
+    DP("{\"ok\":%d,\"who\":%d,\"oyna\":%d", ok, w, ok && g_p.ped && is_lucia(&g_p) == w);
     for (int d = 0; d < 2; d++) {
         uint32_t v[64][2], m = 0, key = 0; int s = -2, f = 0; if (ok && kom_at(w, d ? 0x14 : 0x10, v, &m, &key)) m = 0;
         if (key == ODAILY) s = -1; else for (int i = 0; i < 10; i++) if (key == OKEY[OSLOT[i]]) s = i;
