@@ -40,6 +40,8 @@
 #define AR_ENGINE 0x6CC1250ull  /* health, 0 to 1 */
 #define AR_SHELL 0x6CBB0F0ull
 #define AR_TANK 0x6CCD830ull
+#define AR_POWER 0x6CD4AF0ull   /* (car, how much is added to the 1 the engine is multiplied with): said again every frame */
+#define AR_TOP 0x6CBF030ull     /* (car, percent on top of its top speed) */
 /* going somewhere */
 #define AR_COORDS 0x6A7EB20ull
 #define AR_PUT 0x6A96A20ull     /* (entity, x y z, heading; 1e9 leaves that as it is) */
@@ -76,7 +78,7 @@
 #define AR_LOCKED 0xE5D3610ull
 #define AR_CARS 1024u
 #define AR_MAIL 64              /* where Mail is in the piece */
-enum { AR_POLICE = 1, AR_CARE = 2, AR_GOD = 4 }; /* Mail.want */
+enum { AR_POLICE = 1, AR_CARE = 2, AR_GOD = 4, AR_FAST = 8, AR_FASTER = 16 }; /* Mail.want */
 enum { TP_STREET, TP_EXACT, TP_AHEAD, TP_PLACE }; /* exact: only the place on the map is known; right there; 25 m further on; the height is known, but a car goes on the road */
 #define TP_ALONE 8 /* and with it: the car he sits in stays behind */
 enum { TP_ASKED = 1, TP_GROUND, TP_SEEN, TP_THERE = 10, TP_BACK, TP_NOBODY };
@@ -85,10 +87,11 @@ typedef struct { /* araba_in jumps through the first */
     uint64_t go_on, base, key, old[2], got[2], car; uint32_t state, status, t0, last, busy; float dist, at[3]; uint32_t none;
     uint32_t want, on, clear, cleared, max, polt, stars, none2; uint64_t ped[2];
     uint32_t con, repair, repaired, cart, crest, cfail; uint64_t mine[2]; /* the car that is looked after */
-    uint32_t guns, gun, given, gunt; /* guns: 1 asked, 2 giving, 3 filling up, 10 done */
+    uint32_t guns, gun, given, gunt, pick[2]; /* guns: 1 asked, 2 giving, 3 filling up, 10 done; pick: which ones, a bit each */
     uint32_t go, exact; float to[3], from[3], ground, look, load, head; uint32_t frames, ready, scene, road; /* go: one of TP_ */
     float face; uint32_t ride, passenger, ridet; int32_t seat; uint64_t rcar[2]; /* face: 1e9 as it is; ride: 1 asked, 2 on the way, 10 in it, 11 no */
     uint32_t safe, proofs, safet, none3; uint64_t sped[2]; /* the character nothing hurts */
+    uint32_t fast, none4; uint64_t pcar[2]; /* the car whose engine is stronger; fast: AR_FAST and AR_FASTER as they were put on it */
     uint8_t was[AR_CARS / 8]; /* the police: want and clear are the trainer's, the rest is what was done */
 } Mail;
 typedef struct { const uint64_t *args; void *result; int32_t n, none; uint64_t rest[6]; } Ctx;

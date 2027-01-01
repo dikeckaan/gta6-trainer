@@ -1,62 +1,64 @@
-/* The weapons by the joaat the game keeps them under. The first four are thrown: they are their own ammunition. */
-0x82ACE2D4, /* Flash Grenade */
-0xC24E18BF, /* Frag Grenade */
-0x517AB3F0, /* Molotov */
-0x25EAE03C, /* Sticky Bomb */
-0x63701876, /* Duke 1922 */
-0x29EB8AE0, /* Fairview Kalinga .50 */
-0xB46F4EFE, /* Girardi ES18 */
-0x362C337E, /* Girardi ES9 */
-0x5875B5DC, /* Klose K17 */
-0x58A6DAA2, /* Klose K17 MCD */
-0x9FCAD864, /* Schlamm DRX */
-0xA0F6D6A7, /* Scorpio Nipper .38 */
-0x63900E61, /* Duke Mustang .357 */
-0xB0942FB7, /* Hawk & Little .38 */
-0x796A1F2A, /* Hawk & Little Morgan */
-0xA96D4140, /* Scorpio Akulus */
-0x40C2BFB8, /* Wortham WCR1 */
-0x78F78BAD, /* AdB PD-90 */
-0x5EA6E528, /* BZI Vatra */
-0x3B209582, /* Deever Tech DSG */
-0x42A2194A, /* Schlamm DW-9 */
-0x9B877501, /* Vom Feuer VF5 */
-0xEDDA1BF8, /* Vom Feuer VF5C */
-0x241C85A2, /* Wortham W-10 */
-0x817F229B, /* Zhang Wu Type 9 */
-0x73C0E6BD, /* Fortune & Son Gorse 425 */
-0xF238661C, /* Fortune & Son Moreland 850 */
-0x2E40179C, /* Girardi AZ1200 */
-0xA4C51AAE, /* Girardi Super400 */
-0x218CBD7D, /* Girardi Verro */
-0x8A47693C, /* Goodwin Comshot 12 */
-0x62315124, /* Kozlov KVGA-12 */
-0x6EE185AC, /* Mason & Keen Longshot */
-0xDD26FA33, /* Mason & Keen Shortstraw */
-0x3A7F4DE1, /* Shrewsbury Drifter */
-0xF6A49C8C, /* Shrewsbury Hobo */
-0xD20C3144, /* AdB FRA */
-0x298D4E30, /* Duke 556 */
-0x1CDD313E, /* Hillinger Heathen */
-0x01B42DD9, /* Kozlov Hind */
-0x5DD5E66D, /* Kozlov KZ-59 */
-0xB371B958, /* Vom Feuer VF-G1 */
-0xE685E32F, /* Hawk & Little Mediator */
-0xACBF3E81, /* Hillinger M306 */
-0xCF339C0D, /* Hillinger M306 TMR */
-0x77080F3E, /* Wortham W-14 */
-0x5694B416, /* Wortham W-22 */
-0xF6F083A9, /* Fairview FF-50 */
-0x2F824957, /* Fairview FF-SR */
-0x13A8DC79, /* Fortune & Son Laird 350 */
-0x3DB03763, /* Shrewsbury SM-69 */
-0xC4E9D4ED, /* Shrewsbury SMS-01 */
-0xD1882243, /* AdB M350 */
-0xF2FB85F4, /* Goodwin LMG 6 */
-0x9C7767FE, /* Arras Bullhead */
-0x7115D13A, /* Deever Tech GLR40 */
-0x1FEF3CBD, /* Hauners H-AT */
-0x5DDF8E20, /* Hauners H-AT Homing */
-0x9A605B86, /* Hillinger Boomer */
-0xCECD88AB, /* Arras Flasher */
-0xF591E1D5, /* Coil Shocker */
+/* The weapons: the joaat the game keeps them under, the kind (a place in GUNK), 1 one of the two best of its kind, the name. The first four are
+ * thrown: they are their own ammunition. Best: the highest sums of the four numbers on the game's weapon cards (damage, accuracy, handling, range)
+ * as playday.one and allthings.how list them (December 2026); a tie goes to the one with more damage, then accuracy; explosives have no numbers. */
+G(0x82ACE2D4, 9, 0, "Flash Grenade")
+G(0xC24E18BF, 9, 0, "Frag Grenade")
+G(0x517AB3F0, 9, 0, "Molotov")
+G(0x25EAE03C, 9, 0, "Sticky Bomb")
+G(0x63701876, 0, 1, "Duke 1922")
+G(0x29EB8AE0, 0, 1, "Fairview Kalinga .50")
+G(0xB46F4EFE, 0, 0, "Girardi ES18")
+G(0x362C337E, 0, 0, "Girardi ES9")
+G(0x5875B5DC, 0, 0, "Klose K17")
+G(0x58A6DAA2, 0, 0, "Klose K17 MCD")
+G(0x9FCAD864, 0, 0, "Schlamm DRX")
+G(0xA0F6D6A7, 0, 0, "Scorpio Nipper .38")
+G(0x63900E61, 1, 0, "Duke Mustang .357")
+G(0xB0942FB7, 1, 0, "Hawk & Little .38")
+G(0x796A1F2A, 1, 1, "Hawk & Little Morgan")
+G(0xA96D4140, 1, 1, "Scorpio Akulus")
+G(0x40C2BFB8, 1, 0, "Wortham WCR1")
+G(0x78F78BAD, 2, 0, "AdB PD-90")
+G(0x5EA6E528, 2, 0, "BZI Vatra")
+G(0x3B209582, 2, 0, "Deever Tech DSG")
+G(0x42A2194A, 2, 0, "Schlamm DW-9")
+G(0x9B877501, 2, 1, "Vom Feuer VF5")
+G(0xEDDA1BF8, 2, 1, "Vom Feuer VF5C")
+G(0x241C85A2, 2, 0, "Wortham W-10")
+G(0x817F229B, 2, 0, "Zhang Wu Type 9")
+G(0x73C0E6BD, 3, 0, "Fortune & Son Gorse 425")
+G(0xF238661C, 3, 0, "Fortune & Son Moreland 850")
+G(0x2E40179C, 3, 1, "Girardi AZ1200")
+G(0xA4C51AAE, 3, 0, "Girardi Super400")
+G(0x218CBD7D, 3, 0, "Girardi Verro")
+G(0x8A47693C, 3, 0, "Goodwin Comshot 12")
+G(0x62315124, 3, 0, "Kozlov KVGA-12")
+G(0x6EE185AC, 3, 0, "Mason & Keen Longshot")
+G(0xDD26FA33, 3, 1, "Mason & Keen Shortstraw")
+G(0x3A7F4DE1, 3, 0, "Shrewsbury Drifter")
+G(0xF6A49C8C, 3, 0, "Shrewsbury Hobo")
+G(0xD20C3144, 4, 0, "AdB FRA")
+G(0x298D4E30, 4, 0, "Duke 556")
+G(0x1CDD313E, 4, 1, "Hillinger Heathen")
+G(0x01B42DD9, 4, 0, "Kozlov Hind")
+G(0x5DD5E66D, 4, 0, "Kozlov KZ-59")
+G(0xB371B958, 4, 1, "Vom Feuer VF-G1")
+G(0xE685E32F, 5, 0, "Hawk & Little Mediator")
+G(0xACBF3E81, 5, 1, "Hillinger M306")
+G(0xCF339C0D, 5, 1, "Hillinger M306 TMR")
+G(0x77080F3E, 5, 0, "Wortham W-14")
+G(0x5694B416, 5, 0, "Wortham W-22")
+G(0xF6F083A9, 6, 1, "Fairview FF-50")
+G(0x2F824957, 6, 1, "Fairview FF-SR")
+G(0x13A8DC79, 6, 0, "Fortune & Son Laird 350")
+G(0x3DB03763, 6, 0, "Shrewsbury SM-69")
+G(0xC4E9D4ED, 6, 0, "Shrewsbury SMS-01")
+G(0xD1882243, 7, 1, "AdB M350")
+G(0xF2FB85F4, 7, 1, "Goodwin LMG 6")
+G(0x9C7767FE, 8, 0, "Arras Bullhead")
+G(0x7115D13A, 8, 1, "Deever Tech GLR40")
+G(0x1FEF3CBD, 8, 1, "Hauners H-AT")
+G(0x5DDF8E20, 8, 0, "Hauners H-AT Homing")
+G(0x9A605B86, 8, 0, "Hillinger Boomer")
+G(0xCECD88AB, 10, 0, "Arras Flasher")
+G(0xF591E1D5, 10, 0, "Coil Shocker")

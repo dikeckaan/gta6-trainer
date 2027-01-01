@@ -86,6 +86,16 @@ static BIG void care(Mail *m, uint32_t now) {
     if (!hurt(g, c)) { t->cfail = 0; return; }
     to(g, AR_REPAIR, c, 0); if (++t->cfail > 3) { t->cfail = 0; t->crest = now + 10000; } /* something a repair does not cure */
 }
+static BIG void fast(Mail *m) { /* a stronger engine for the car he sits in, whichever it is; the one he leaves is as it was */
+    uint64_t g = m->base, p[2], c[2]; uint32_t lv = m->want & (AR_FAST | AR_FASTER);
+    NEAR(m, pcar); Mail *const t = MID(pcar);
+    if (!lv && !t->fast) return;
+    if (!who(g, p) || !incar(g, p, c)) c[0] = c[1] = 0;
+    if (t->fast && (!lv || c[0] != t->pcar[0] || c[1] != t->pcar[1])) { if (thing(g, t->pcar)) { to(g, AR_POWER, t->pcar, 0); to(g, AR_TOP, t->pcar, 0); } t->fast = 0; }
+    if (!lv || !(c[0] | c[1])) return;
+    to(g, AR_POWER, c, lv & AR_FASTER ? 0x40800000u : 0x3F000000u); /* 4, 0.5 */
+    if (t->fast != lv) { to(g, AR_TOP, c, lv & AR_FASTER ? 0x42200000u : 0x41700000u); t->fast = lv; t->pcar[0] = c[0]; t->pcar[1] = c[1]; } /* 40, 15 */
+}
 static void safe_put(uint64_t g, uint64_t *p, int on, uint32_t proofs) { /* not the "invincible" one: with that the game drains Dead Eye */
     if (!thing(g, p)) return;
     to(g, AR_KNOCKED, p, (uint64_t)on); call(g + AR_SETPROOFS, 4, p[0], p[1], proofs, 0); to(g, AR_HURTABLE, p, !on);
@@ -108,7 +118,9 @@ static BIG void safe(Mail *m, uint32_t now) {
     safe_put(g, t->sped, 0, t->proofs); if (now - t->safet >= 500) t->safe = 0;
 }
 static const uint32_t GUN[] = {
+#define G(h, kind, best, name) h,
 #include "guns.h"
+#undef G
 };
 #define GUNS (sizeof GUN / sizeof *GUN)
 static BIG void gun_add(uint64_t g, uint64_t ped, uint32_t gun, uint32_t kind, int32_t max, int thrown) {
@@ -127,6 +139,7 @@ static BIG void guns(Mail *m, uint32_t now) { /* one at a time: the game takes a
     if ((int32_t)(now - t->gunt) < 130 || !(ped = who(g, p))) return;
     t->gunt = now; a[0] = p[0]; a[1] = p[1]; a[3] = a[4] = 0;
     for (; t->gun < GUNS; t->gun++) {
+        if (!(t->pick[t->gun >> 5] >> (t->gun & 31) & 1)) continue;
         gun = GUN[t->gun]; a[2] = gun; a[3] = 0; has = get(g + AR_HASGUN, 5, a) & 1; if (t->guns == 2 ? has : !has) continue;
         zero(max, sizeof max); kind = (uint32_t)to(g, AR_AMMOKIND, p, gun); a[2] = (uint64_t)max; a[3] = gun; get(g + AR_MAXAMMO, 4, a);
         if (t->guns == 2) { gun_add(g, ped, gun, kind, max[0], t->gun < 4); t->given++; } else if (kind && max[0] > 0) { a[2] = kind; a[3] = (uint32_t)max[0]; get(g + AR_SETAMMO, 5, a); }
@@ -221,11 +234,11 @@ static BIG void travel(Mail *m) {
 __attribute__((visibility("hidden"), used)) void araba_step(Mail *m) {
     uint32_t now, n, i; uint64_t g = m->base, pool, flags, me;
     int car = m->state == AR_ASKED || m->state == AR_LOADS || m->state == AR_MADE;
-    int more = m->want || m->on || m->con || m->clear != m->cleared || m->repair != m->repaired || (m->guns && m->guns < 10) || (m->go && m->go < 10) || (m->ride && m->ride < 10) || m->safe;
+    int more = m->want || m->on || m->con || m->fast || m->clear != m->cleared || m->repair != m->repaired || (m->guns && m->guns < 10) || (m->go && m->go < 10) || (m->ride && m->ride < 10) || m->safe;
     if ((!car && !more) || __atomic_exchange_n(&m->busy, 1, __ATOMIC_ACQUIRE)) return;
     now = u32(g + AR_CLOCK); pool = u64(g + AR_POOL); me = u64(g + AR_PED);
     if (now == m->last || !pool || !me) goto out; /* once a frame */
-    m->last = now; if (more) { police(m, now); care(m, now); safe(m, now); guns(m, now); travel(m); ride(m, now); } if (!car) goto out;
+    m->last = now; if (more) { police(m, now); care(m, now); fast(m); safe(m, now); guns(m, now); travel(m); ride(m, now); } if (!car) goto out;
     n = u32(pool + 12); flags = u64(pool + 32); if (!n || n > AR_CARS || !flags) goto out;
     if (m->state == AR_ASKED) {
         if (m->old[0] | m->old[1]) { /* the one called before goes, unless the player sits in it */

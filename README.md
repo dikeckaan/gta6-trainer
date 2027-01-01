@@ -312,9 +312,15 @@ Seçilen modelin oyunda gerçekten park ettiği en yakın yeri bulur, mesafesini
 - Yerin 200 metre yakınında 25 saniyede çıkmazsa orası boş sayılır, sıradakine geçilir. On beş dakikada gelmezse vazgeçer.
 - `keys.h`: modellerin 64 bit özetleri. Komutlar `POST /api/call/<joaat>`, `call/0` vazgeçer, `callgo/1` yanına ışınlar; liste `GET /api/models`. Durumdaki `call`: aşama, sonuç, model, geldi mi, yer sayısı, en yakınına metre. Test: `python3 -I calltest.py`.
 
-## Araba gücü (2026-12-27)
+## Silah ver (2026-12-28)
 
-"Modifiyeli" tamirhanenin en üst parçaları kadar, "Hepsi 10" daha da fazla güç, vites, fren ve yol tutuş verir; "Hepsi 10" ekranda görünen on puanı da 10 yapar.
+Türüne göre, türün en iyi ikisi ya da tek tek. Liste ve türler `guns.h` içinde. "En iyi", silah kartındaki dört puanın (hasar, isabet, kontrol, menzil) toplamıdır; puanlar playday.one ve allthings.how listelerinden. Komutlar: `guns` hepsi, `guns/c/<tür>`, `guns/b`, `guns/b/<tür>`, `guns/w/<joaat>`; liste `GET /api/guns`. Yeni düğmeler oyunda henüz denenmedi.
+
+## Araba gücü (2027-01-01)
+
+"Modifiyeli" motoru 1,5, "Hepsi 10" 5 kat güçlendirir, son hızı %15 ve %40 artırır. İkisini de oyunun kendi işlevleri yapar (`araba.c`, `fast`): hangi arabaya binilirse ona uygulanır, inince geri alınır. Fren, yol tutuş ve ekrandaki puanlar eskisi gibi veri olarak yazılır. **Bu yeni yol Mac'te sınandı, oyunda henüz denenmedi.**
+
+Oyun içi parça konulamazsa (Malice açıksa) aşağıdaki eski yol kullanılır:
 
 - 0x17 bileşeni arabanın ayar kayıtlarını listeler (+0x28 liste, +0x24 sayı; +0x58 modelin kendi kartı). Bir Itali RSX tamirhaneden önce ve sonra karşılaştırıldı; değişen sayılar `POW[]` içinde.
 - Hesap hep modelin fabrika kaydından yapılır, üst üste binmez. Yalnız sürülen arabada çalışır, inince geri alınır.
